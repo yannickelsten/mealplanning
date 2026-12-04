@@ -1,14 +1,15 @@
 import { afgeleideTags, rekenIng, voeding } from "../voeding.js";
-import { dagenTot, datumNl, esc, euro, geleden, hoeveelheid, nl, weekdag } from "../util.js";
-import { MOMENT_NAAM, dekking, kookbeurtOpMenu, momentVan, zelfGegeten } from "../planning.js";
-import { gekookt } from "./gekookt.js";
+import { dagenTot, datumNl, esc, euro, geleden, hoeveelheid, melding, nl, vandaag, weekdag } from "../util.js";
+import { MOMENT_NAAM, dekking, kiesKeuze, kookbeurtOpMenu, momentVan, zelfGegeten, zonderKoken } from "../planning.js";
+import { gegeten, gekookt } from "./gekookt.js";
 import { inplannen } from "./menu.js";
 import { ikoon } from "../iconen.js";
 
 // Gekozen porties en keuze per recept, zolang de pagina open is (ook gebruikt door de kookstand).
+// Keuzes "naar voorraad" (beleg): leeg tot je zelf kiest; dan volgt het wat in huis is.
 const staat = {};
 export const receptStaat = (id, r) =>
-  (staat[id] ||= { porties: r.porties || 1, keuze: r.keuzes?.opties?.[0]?.id });
+  (staat[id] ||= { porties: r.porties || 1, keuze: r.keuzes?.naar_voorraad ? null : r.keuzes?.opties?.[0]?.id });
 
 // Recent toegevoegd of aangepast (bv. door Claude)? "nieuw", "aangepast" of null.
 // De eerste grote import uit Canva (14-15 nov 2026) telt niet als nieuw.
@@ -48,15 +49,17 @@ export function recept(main, data, id) {
   }
   const opties = r.keuzes?.opties || [];
   const s = receptStaat(id, r);
+  const keuze = kiesKeuze(r, data, s.keuze); // wat je koos, of wat bij de voorraad past
+  const zk = zonderKoken(r, data);
   const recent = recentGewijzigd(r);
   const basis = r.porties || 1;
   const factor = s.porties / basis;
-  const t = voeding(r, data, s.keuze);
+  const t = voeding(r, data, keuze);
   const tags = afgeleideTags(r, data);
   const basisId = r.variant_van || r.id;
   const varianten = [data.recepten[basisId], ...Object.values(data.recepten)
     .filter((x) => x.variant_van === basisId)].filter(Boolean);
-  const optie = opties.find((o) => o.id === s.keuze);
+  const optie = opties.find((o) => o.id === keuze);
   const cat = data.categorieen.find((c) => c.id === r.categorie);
   const opMenu = data.menu.gerechten.some((g) => g.recept === id && !g.gegeten);
   const kookbeurt = kookbeurtOpMenu(data, id); // die wordt bij "Gekookt…" op het menu afgevinkt
@@ -67,7 +70,7 @@ export function recept(main, data, id) {
   // Al gepland? Dan zeggen wanneer ("✓ do lunch").
   const gepland = data.menu.gerechten.filter((g) => g.recept === id && !g.gegeten && g.dag).sort((a, b) => a.dag.localeCompare(b.dag))[0];
   // Wat je ervan in huis hebt, voor dit aantal porties (alleen als je een voorraad bijhoudt).
-  const dek = data.voorraad.ingredienten.length ? dekking(r, data, s.porties, s.keuze) : null;
+  const dek = data.voorraad.ingredienten.length ? dekking(r, data, s.porties, keuze) : null;
   const inHuis = !dek || !dek.totaal ? ""
     : `<p class="in-huis">${dek.ontbreekt.length ? `<b>${ikoon("shopping-cart")}Nog kopen:</b> ${esc(dek.ontbreekt.slice(0, 4).join(", ").toLowerCase())}${
       dek.ontbreekt.length > 4 ? ` en nog ${dek.ontbreekt.length - 4}` : ""}` : `<span class="goed">${ikoon("check")}Alles in huis</span>`}${
@@ -77,10 +80,11 @@ export function recept(main, data, id) {
     <div class="actiebalk">
       <a class="terug" href="#/recepten">← Recepten</a>
       <span class="acties">
-        <a class="knop klein primair" href="#/recept/${esc(id)}/koken" title="Kookstand: stap voor stap">${ikoon("chef-hat")}Koken</a>
+        ${zk ? "" : `<a class="knop klein primair" href="#/recept/${esc(id)}/koken" title="Kookstand: stap voor stap">${ikoon("chef-hat")}Koken</a>`}
         ${opMenu ? `<a class="knop klein" href="#/" title="Staat op het menu">${ikoon("calendar")}${gepland ? esc(`${weekdag(gepland.dag)} ${MOMENT_NAAM[momentVan(gepland, data)].toLowerCase()}`) : "Op het menu"}</a>`
           : `<button class="knop klein" data-plan title="Kies een dag en maaltijd">${ikoon("calendar-plus")}Inplannen</button>`}
-        <button class="knop klein" data-gekookt title="In het logboek, porties bewaren">${ikoon("check")}Gekookt</button>
+        ${zk ? `<button class="knop klein" data-gekookt title="Vandaag gegeten: in het logboek">${ikoon("check")}Gegeten</button>`
+          : `<button class="knop klein" data-gekookt title="In het logboek, porties bewaren">${ikoon("check")}Gekookt</button>`}
         <a class="ikoonknop alleen-laptop" href="#/recept/${esc(id)}/bewerken" title="Bewerken" aria-label="Bewerken">${ikoon("pencil")}</a>
       </span>
     </div>
@@ -110,8 +114,9 @@ export function recept(main, data, id) {
         </div>
       </section>
       ${t.onvolledig.size ? `<p class="waarschuwing">Voedingswaarde onvolledig: geen gegevens voor ${esc([...t.onvolledig].join(", "))}.</p>` : ""}
-      ${opties.length ? `<div class="keuze"><span class="label">${esc(r.keuzes.titel || "Keuze")}</span>
-        <nav class="tabs">${opties.map((o) => `<button class="tab${o.id === s.keuze ? " aan" : ""}" data-keuze="${esc(o.id)}">${esc(o.naam)}</button>`).join("")}</nav>
+      ${opties.length ? `<div class="keuze"><span class="label">${esc(r.keuzes.titel || "Keuze")}${r.keuzes.naar_voorraad && !s.keuze
+          ? ` <small title="Kiest vanzelf wat bij je voorraad past; tik een andere om die te bekijken">past bij wat in huis is</small>` : ""}</span>
+        <nav class="tabs">${opties.map((o) => `<button class="tab${o.id === keuze ? " aan" : ""}" data-keuze="${esc(o.id)}">${esc(o.naam)}</button>`).join("")}</nav>
         ${optie ? `<div class="keuze-inhoud">${optie.keuken ? `<p class="keuken">${esc(optie.keuken)}</p>` : ""}
           <ul class="ingr">${optie.ingredienten.map((x) => regelHtml(x, data, factor)).join("")}</ul></div>` : ""}
       </div>` : ""}
@@ -152,10 +157,13 @@ export function recept(main, data, id) {
   // Inplannen: "Wanneer?" (het eerste vrije moment staat al gekozen), dan op het menu.
   main.querySelector("[data-plan]")?.addEventListener("click", () =>
     inplannen(data, r, (d) => recept(main, d, id), { porties: s.porties, keuze: s.keuze }));
-  main.querySelector("[data-gekookt]").addEventListener("click", () => gekookt({
-    data, recept: r, porties: s.porties, keuze: s.keuze, menuId: kookbeurt?.id,
-    klaar: (d) => recept(main, d, id),
-  }));
+  main.querySelector("[data-gekookt]").addEventListener("click", () => {
+    if (!zk) return gekookt({ data, recept: r, porties: s.porties, keuze, menuId: kookbeurt?.id, klaar: (d) => recept(main, d, id) });
+    // Zonder koken: vandaag gegeten; stond het voor vandaag (of eerder) op het menu, dan gaat het daar af.
+    const plan = kookbeurt?.dag && kookbeurt.dag <= vandaag() ? kookbeurt : null;
+    gegeten(data, { recept: r, porties: s.porties, keuze: s.keuze || plan?.keuze, menuId: plan?.id })
+      .then(({ data: d, terug }) => { melding(`${r.titel}: gegeten`, terug); recept(main, d, id); }, (err) => melding(err.message));
+  });
 
   main.querySelectorAll(".stapper").forEach((b) => b.addEventListener("click", () => {
     s.porties = Math.max(1, s.porties + Number(b.dataset.d));

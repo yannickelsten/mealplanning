@@ -2,7 +2,7 @@
 // Beide vensters kiezen alleen; wat er dan op het menu komt, regelt de aanroeper (menu.js).
 import { MOMENTEN, MOMENT_NAAM, bewaardPerGerecht, dezeWeek, eersteVrijVak, gerechtScore, laatstGegeten, momentVan,
   momentenVan, redenenVoor, restKandidaten } from "../planning.js";
-import { datumNl, esc, plusDagen, vandaag, weekdag } from "../util.js";
+import { datumNl, esc, nl, plusDagen, vandaag, weekdag } from "../util.js";
 import { ikoon } from "../iconen.js";
 
 const receptNaam = (r) => `${r.titel}${r.variant_van && r.ondertitel ? ` (${r.ondertitel})` : ""}`;
@@ -30,18 +30,21 @@ export function kiesGerecht(data, dag, moment, kies) {
     const x = (bewaardPer[p.recept] ||= { koelkast: 0, vriezer: 0 });
     x[p.plek] += p.aantal;
   }
-  const bewaard = Object.keys(bewaardPer);
   const alKlaar = bewaardPerGerecht(data); // per basisrecept: die hoef je niet voor te stellen
   const onderdeel = new Set(data.categorieen.filter((c) => c.onderdeel).map((c) => c.id));
   const past = (r) => momentenVan(r, data).includes(moment);
   // Voorgesteld: gerechten die bij dit moment passen, nog niet op het menu, beste score eerst.
+  // Voor vandaag eerst wat je nu kunt maken (het minst te kopen).
   const opMenu = new Set(data.menu.gerechten.filter((g) => !g.gegeten && g.recept).map((g) => data.recepten[g.recept]?.variant_van || g.recept));
   const ctx = { week: dezeWeek(data), laatst: laatstGegeten(data), dag, metVoorraad: data.voorraad.ingredienten.length > 0, cache: new Map() };
+  const nu = dag === vandaag() && ctx.metVoorraad;
   const voorgesteld = Object.values(data.recepten)
     .filter((r) => !r.variant_van && !onderdeel.has(r.categorie) && r.porties && past(r) && !opMenu.has(r.id) && !alKlaar[r.id])
     .map((r) => ({ r, ...gerechtScore(r, data, ctx) }))
-    .sort((a, b) => b.score - a.score).slice(0, 5);
+    .sort((a, b) => (nu ? a.dek.ontbreekt.length - b.dek.ontbreekt.length : 0) || b.score - a.score).slice(0, 5);
   let alles = false; // ook wat niet bij dit moment past
+  // Wat klaarstaat en bij dit moment past (geen hoemoes of overnight oats bij het avondeten).
+  const bewaard = () => Object.keys(bewaardPer).filter((id) => alles || past(data.recepten[id]));
 
   const item = (waarde, titel, uitleg = "") => `<li><button type="button" class="kz-item" data-kies="${esc(waarde)}">
     <span class="kz-titel">${esc(titel)}</span>${uitleg ? `<small>${esc(uitleg)}</small>` : ""}</button></li>`;
@@ -65,8 +68,8 @@ export function kiesGerecht(data, dag, moment, kies) {
       .map((r) => item(`r:${r.id}`, receptNaam(r), past(r) ? "" : `past normaal bij ${momentenVan(r, data).map((m) => MOMENT_NAAM[m].toLowerCase()).join(", ") || "geen maaltijd"}`))));
     inhoud.innerHTML = (z ? "" : blok("Rest van wat je kookt", resten.map((k) => item(`k:${k.id}`, data.recepten[k.recept].titel,
         `gekookt ${weekdag(k.dag).toLowerCase()} ${MOMENT_NAAM[momentVan(k, data)].toLowerCase()}`)))
-      + blok("Klaar in de koelkast of vriezer", bewaard.map((id) => item(`v:${id}`, data.recepten[id].titel,
-        [bewaardPer[id].koelkast && `${bewaardPer[id].koelkast} in de koelkast`, bewaardPer[id].vriezer && `${bewaardPer[id].vriezer} in de vriezer`].filter(Boolean).join(", "))))
+      + blok("Klaar in de koelkast of vriezer", bewaard().map((id) => item(`v:${id}`, data.recepten[id].titel,
+        [bewaardPer[id].koelkast && `${nl(bewaardPer[id].koelkast, 1)} in de koelkast`, bewaardPer[id].vriezer && `${nl(bewaardPer[id].vriezer, 1)} in de vriezer`].filter(Boolean).join(", "))))
       + blok("Voorgesteld", voorgesteld.map((x) => item(`r:${x.r.id}`, x.r.titel,
         redenenVoor(x.r, x.l, x.dek, ctx.metVoorraad, dag, x.actie).join(" · ")))))
       + (perCategorie.join("") || `<p class="leeg-tekst">Geen recept gevonden.</p>`)

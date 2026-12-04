@@ -1,10 +1,10 @@
 import { wijzig } from "../store.js";
 import { afgeleideTags } from "../voeding.js";
 import { MOMENTEN, MOMENT_NAAM, actieKort, afvinken, bewaardPerGerecht, bewaardePorties, dagwaarde, dezeWeek,
-  etersPerMaaltijd, gauwOp, gerechtScore, heeftAanbiedingen, kookVerdeling, laatstGegeten, momentVan, portieStatus,
-  restErbij, restenVan, restVoorstel } from "../planning.js";
-import { dagenTot, datumNl, esc, geleden, houdbaar, melding, nieuwId, plusDagen, vandaag, weekdag } from "../util.js";
-import { gekookt } from "./gekookt.js";
+  etersPerMaaltijd, gauwOp, gerechtScore, heeftAanbiedingen, kiesKeuze, kookVerdeling, laatstGegeten, momentVan, portieStatus,
+  restErbij, restenVan, restVoorstel, zonderKoken } from "../planning.js";
+import { dagenTot, datumNl, esc, geleden, houdbaar, melding, nieuwId, nl, plusDagen, vandaag, weekdag } from "../util.js";
+import { alsGepland, gegeten, gekookt } from "./gekookt.js";
 import { koppelPorties, portieActie, portiesHtml } from "./porties.js";
 import { huidigVoorstel, koppelVoorstel, planDialoog, stelVoorIn, voorstelBalk, voorstelTegel } from "./weekplan.js";
 import { kiesGerecht, wanneer } from "./kiezen.js";
@@ -65,7 +65,7 @@ export function inplannen(data, recept, herteken, extra = {}) {
 // {html: met iconen, tekst: hetzelfde in woorden (title en het venster), let_op}.
 function tegelMeta(g, data, gerechten) {
   const r = data.recepten[g.recept];
-  const keuze = !g.uit && r.keuzes?.opties?.find((o) => o.id === (g.keuze || r.keuzes.opties[0]?.id))?.naam;
+  const keuze = !g.uit && r.keuzes?.opties?.find((o) => o.id === kiesKeuze(r, data, g.keuze))?.naam;
   const html = [], tekst = [];
   const zet = (ik, kort, lang) => { html.push(`${ik ? ikoon(ik) : ""}${esc(kort)}`); tekst.push(lang); };
   let let_op = "";
@@ -79,6 +79,8 @@ function tegelMeta(g, data, gerechten) {
       kook?.dag ? `rest van ${weekdag(kook.dag)}` : "rest");
     if (!kook) let_op = "de kookbeurt staat niet meer op het menu";
     else if (!kook.dag || (g.dag && g.dag <= kook.dag)) let_op = "staat niet ná het koken";
+  } else if (zonderKoken(r, data)) {
+    if (g.porties !== 1) zet("utensils", `${g.porties}`, `${g.porties} porties`);
   } else {
     const v = kookVerdeling(g, gerechten);
     const verdeling = v.resten || v.vriezer
@@ -96,8 +98,9 @@ function tegelMeta(g, data, gerechten) {
 function tegel(g, data, gerechten) {
   const r = data.recepten[g.recept];
   const soort = g.uit === "voorraad" ? "voorraad" : g.van ? "rest" : "kook";
-  const m = g.gegeten ? { html: `${ikoon("check")}${soort === "kook" ? "gekookt" : "gegeten"}`, tekst: "" } : tegelMeta(g, data, gerechten);
-  const klaar = g.gegeten ? "" : soort === "voorraad" ? "Gegeten" : soort === "kook" ? "Gekookt…" : "";
+  const zk = soort === "kook" && zonderKoken(r, data); // boterhammen: ✓ = gegeten, meteen
+  const m = g.gegeten ? { html: `${ikoon("check")}${soort === "kook" && !zk ? "gekookt" : "gegeten"}`, tekst: "" } : tegelMeta(g, data, gerechten);
+  const klaar = g.gegeten ? "" : soort === "voorraad" || zk ? "Gegeten" : soort === "kook" ? "Gekookt…" : "";
   return `<div class="wr-gerecht ${soort}${g.gegeten ? " gegeten" : ""}" data-id="${esc(g.id)}">
     <a class="wr-titel" href="#/recept/${esc(r.id)}">${esc(r.titel)}</a>
     <div class="wr-onder">
@@ -124,7 +127,11 @@ function gerechtDialoog(g, data, kiesDagen, herteken, { voorstel = false } = {})
   const gerechten = data.menu.gerechten;
   const opties = r.keuzes?.opties || [];
   const uitVoorraad = g.uit === "voorraad";
-  const kook = !uitVoorraad && !g.van;
+  const zk = !uitVoorraad && !g.van && zonderKoken(r, data); // boterhammen: geen koken, geen resten
+  const kook = !uitVoorraad && !g.van && !zk;
+  // Keuze die vanzelf volgt wat in huis is: bovenaan de lijst, zolang je niets anders kiest.
+  const vanzelf = r.keuzes?.naar_voorraad
+    ? `<option value="" ${g.keuze ? "" : "selected"}>Wat in huis is (nu: ${esc(opties.find((o) => o.id === kiesKeuze(r, data))?.naam || "")})</option>` : "";
   const resten = kook ? restenVan(gerechten, g.id) : [];
   const v = kook ? kookVerdeling(g, gerechten) : null;
   const dagen = g.dag && !kiesDagen.includes(g.dag) ? [g.dag, ...kiesDagen] : kiesDagen;
@@ -164,8 +171,8 @@ function gerechtDialoog(g, data, kiesDagen, herteken, { voorstel = false } = {})
       <label class="veld"><span>Moment</span><select name="moment">${MOMENTEN.map(([m, naam]) =>
         `<option value="${m}" ${m === moment ? "selected" : ""}>${naam}</option>`).join("")}</select></label>
     </div>
-    ${opties.length && !uitVoorraad ? `<label class="veld"><span>${esc(r.keuzes.titel || "Keuze")}</span><select name="keuze">${opties.map((o) =>
-      `<option value="${esc(o.id)}" ${o.id === (g.keuze || opties[0].id) ? "selected" : ""}>${esc(o.naam)}</option>`).join("")}</select></label>` : ""}
+    ${opties.length && !uitVoorraad ? `<label class="veld"><span>${esc(r.keuzes.titel || "Keuze")}</span><select name="keuze">${vanzelf}${opties.map((o) =>
+      `<option value="${esc(o.id)}" ${o.id === (vanzelf ? g.keuze : g.keuze || opties[0].id) ? "selected" : ""}>${esc(o.naam)}</option>`).join("")}</select></label>` : ""}
     ${kook ? `<div class="twee">
         <label class="veld"><span>${r.porties ? "Porties koken" : "Keer maken"}</span><input type="number" name="porties" min="1" step="1" value="${g.porties}"></label>
         ${r.porties ? `<label class="veld"><span>Daarvan nu eten</span><input type="number" name="eten" min="0" step="1" value="${nuEten}"></label>` : ""}
@@ -181,7 +188,7 @@ function gerechtDialoog(g, data, kiesDagen, herteken, { voorstel = false } = {})
     <p class="fout" hidden></p>
     <div class="knoppen">
       <button class="knop primair" type="submit">Opslaan</button>
-      ${(kook || uitVoorraad) && !g.gegeten ? `<button class="knop" type="button" data-klaar>${ikoon("check")}${uitVoorraad ? "Gegeten" : "Gekookt…"}</button>` : ""}
+      ${(kook || uitVoorraad || zk) && !g.gegeten ? `<button class="knop" type="button" data-klaar>${ikoon("check")}${uitVoorraad || zk ? "Gegeten" : "Gekookt…"}</button>` : ""}
       <button class="knop" type="button" data-annuleer>Annuleren</button>
     </div>
     <div class="knoppen bijzaak">
@@ -283,8 +290,8 @@ function gerechtDialoog(g, data, kiesDagen, herteken, { voorstel = false } = {})
       if (dag) x.dag = dag; else delete x.dag;
       x.moment = form.moment.value;
       if (form.keuze) {
-        x.keuze = form.keuze.value;
-        for (const y of eigenResten) y.keuze = x.keuze;
+        if (form.keuze.value) x.keuze = form.keuze.value; else delete x.keuze; // leeg = wat in huis is
+        for (const y of eigenResten) { if (x.keuze) y.keuze = x.keuze; else delete y.keuze; }
       }
       x.porties = porties;
       // 'eten' alleen bewaren als er iets naar de vriezer gaat; anders volgt het uit de resten.
@@ -314,11 +321,18 @@ function gerechtDialoog(g, data, kiesDagen, herteken, { voorstel = false } = {})
   dlg.showModal();
 }
 
-// "Gekookt" (een kookbeurt) of "Gegeten" (een portie uit de koelkast/vriezer).
+// "Gekookt" (een kookbeurt) of "Gegeten" (een portie uit de koelkast/vriezer). Stond het op een
+// voorbije dag, dan is dat de datum (je vult het later in).
 function klaarMet(g, data, herteken) {
   const r = data.recepten[g.recept];
+  const datum = g.dag && g.dag < vandaag() ? g.dag : vandaag();
+  // Boterhammen e.d.: meteen gegeten, met "Ongedaan maken".
+  if (g.uit !== "voorraad" && !g.van && zonderKoken(r, data)) {
+    return gegeten(data, { recept: r, porties: g.porties, keuze: g.keuze, datum, menuId: g.id })
+      .then(({ data: d, terug }) => { melding(`${r.titel}: gegeten`, terug); herteken(d); }, fout);
+  }
   if (g.uit !== "voorraad") {
-    return gekookt({ data, recept: r, porties: g.porties, keuze: g.keuze || r.keuzes?.opties?.[0]?.id, menuId: g.id, klaar: herteken });
+    return gekookt({ data, recept: r, porties: g.porties, keuze: kiesKeuze(r, data, g.keuze), menuId: g.id, datum, klaar: herteken });
   }
   // Uit de voorraad: de portie die het eerst op moet.
   const p = bewaardePorties(data).find((x) => x.recept === g.recept);
@@ -328,8 +342,8 @@ function klaarMet(g, data, herteken) {
     }
     return;
   }
-  // Gegeten: blijft grijs op het menu staan.
-  portieActie(data, p, "eten", () => wijzig("menu", (doc) => afvinken(doc, g.id)).then(herteken, fout));
+  // Gegeten (zoveel porties als gepland; één portie zonder vragen): blijft grijs op het menu staan.
+  portieActie(data, p, "eten", () => wijzig("menu", (doc) => afvinken(doc, g.id, datum)).then(herteken, fout), { n: g.porties, datum });
 }
 
 // "3 d", "2 wk", "4 mnd": hoe lang geleden, kort.
@@ -388,7 +402,7 @@ function klaarRegels(data) {
     const xs = [...per.values()].filter((x) => x.plek === plek);
     return xs.length ? `<div class="klaar-rij"><span class="klaar-plek ${plek}" title="${plek === "koelkast" ? "Koelkast" : "Vriezer"}">${ikoon(plek === "koelkast" ? "refrigerator" : "snowflake")}</span>
       ${xs.map((x) => `<button type="button" class="chip${x.oud ? " oud" : ""}" data-klaar="${esc(x.recept)}" data-plek="${plek}"
-        title="${x.oud ? "Ligt er al een tijdje: eerst opeten" : "Gegeten, verplaatsen of weggooien"}">${esc(data.recepten[x.recept].titel)} · ${x.aantal}</button>`).join("")}</div>` : "";
+        title="${x.oud ? "Ligt er al een tijdje: eerst opeten" : "Gegeten, verplaatsen of weggooien"}">${esc(data.recepten[x.recept].titel)} · ${nl(x.aantal, 1)}</button>`).join("")}</div>` : "";
   }).join("");
 }
 
@@ -423,6 +437,7 @@ export function menu(main, data, sortering) {
   const elders = data.menu.gerechten.filter((g) => g.elders);
   const opMenu = new Set(gerechten.filter((g) => !g.gegeten).map((g) => g.recept));
   const inTePlannen = gerechten.filter((g) => !g.gegeten && (!g.dag || g.dag < nu));
+  const voorbijGepland = inTePlannen.filter((g) => g.dag);
   const voorstel = huidigVoorstel();
   // Alleen de maaltijden die je plant (keuze in het weekplan-venster, anders lunch en avondeten),
   // plus elk moment waar in deze dagen iets staat. De rest met één klik erbij.
@@ -475,8 +490,9 @@ export function menu(main, data, sortering) {
   // Wat al klaar in de koelkast/vriezer ligt hoef je niet te koken: achteraan.
   const alKlaar = (a, b) => !!a.bewaard - !!b.bewaard;
   if (f.sortering === "voorraad") {
-    items.sort((a, b) => alKlaar(a, b) || b.dek.gauw.length - a.dek.gauw.length
-      || a.dek.ontbreekt.length - b.dek.ontbreekt.length || b.score - a.score || schud(a, b));
+    // Wat je nu kunt maken eerst (het minst te kopen), dan wat gauw op moet.
+    items.sort((a, b) => alKlaar(a, b) || a.dek.ontbreekt.length - b.dek.ontbreekt.length
+      || b.dek.gauw.length - a.dek.gauw.length || b.score - a.score || schud(a, b));
   } else if (f.sortering === "aanbieding") {
     // Wat deze week (tot 6 dagen vooruit) in de aanbieding is bij AH of Jumbo.
     items = items.filter((i) => i.actie.length);
@@ -504,7 +520,9 @@ export function menu(main, data, sortering) {
             title="Vult de lege vakken: wat je lang niet at, wat in huis is en gauw op moet, met afwisseling">${ikoon("sparkles")}Weekplan voorstellen</button>`}
         </span></div>
       ${voorstel ? voorstelBalk(data, weekDagen.at(-1)) : ""}
-      ${inTePlannen.length ? `<div class="wr-los"><h3 class="wr-loskop">Nog in te plannen</h3>
+      ${inTePlannen.length ? `<div class="wr-los"><h3 class="wr-loskop">Nog in te plannen
+        ${voorbijGepland.length ? `<button type="button" class="knop klein" data-alsgepland
+          title="Alles wat op een voorbije dag stond vastleggen op die dag, zoals gepland (koken, resten, voorraad). Wat niet doorging: ✎ per gerecht.">${ikoon("check")}Gegeten zoals gepland</button>` : ""}</h3>
         <div class="wr-lostegels">${inTePlannen.map((g) => tegel(g, data, gerechten)).join("")}</div></div>` : ""}
       ${rooster}
       ${verborgen.length || f.alleMomenten ? `<p class="na-rooster"><button type="button" class="linkknop" data-momenten>${f.alleMomenten
@@ -540,7 +558,7 @@ export function menu(main, data, sortering) {
     </section>`;
 
   // Klaar om te eten
-  main.querySelectorAll("[data-klaar]").forEach((b) => b.addEventListener("click", () => klaarVenster(data, b.dataset.klaar, b.dataset.plek, herteken)));
+  main.querySelectorAll(".klaar-rij [data-klaar]").forEach((b) => b.addEventListener("click", () => klaarVenster(data, b.dataset.klaar, b.dataset.plek, herteken)));
 
   // Weekrooster
   main.querySelectorAll("[data-week]").forEach((b) => b.addEventListener("click", () => {
@@ -562,6 +580,13 @@ export function menu(main, data, sortering) {
     if (!g) return;
     el.querySelector("[data-open]").addEventListener("click", () => gerechtDialoog(g, data, kiesDagen, herteken));
     el.querySelector("[data-klaar]")?.addEventListener("click", () => klaarMet(g, data, herteken));
+  });
+  main.querySelector("[data-alsgepland]")?.addEventListener("click", (e) => {
+    e.currentTarget.disabled = true;
+    alsGepland(data, voorbijGepland).then(({ data: d, terug, aantal }) => {
+      melding(`${aantal} ${aantal === 1 ? "maaltijd" : "maaltijden"} vastgelegd zoals gepland`, terug);
+      herteken(d);
+    }, fout);
   });
   main.querySelector("[data-voorstel]")?.addEventListener("click", () => planDialoog(data, (opties) => {
     f.week = opties.begin > nu ? opties.begin : null;

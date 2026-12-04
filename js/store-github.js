@@ -22,7 +22,7 @@ const DATAPAD = /^data\/(recepten\/[^/]+\/)?[^/]+\.json$/;
 const VAST = ["ingredienten", "eenheden", "categorieen", "bewaren", "aanbiedingen"];
 // Dezelfde lege beginstand als PLANBESTANDEN in tools/mealdata.py.
 const PLAN = {
-  logboek: () => ({ maaltijden: [], gekookt: [], weggegooid: [], opgemaakt: [] }),
+  logboek: () => ({ maaltijden: [], gekookt: [], weggegooid: [], opgemaakt: [], ingekocht: [] }),
   voorraad: () => ({ ingredienten: [], porties: [] }),
   menu: () => ({ gerechten: [] }),
   boodschappen: () => ({ extra: [], afgevinkt: [] }),

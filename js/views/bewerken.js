@@ -93,6 +93,8 @@ export function bewerken(main, data, id) {
 
         <fieldset><legend>Keuzes (bv. specerijenmix)</legend>
           ${r.keuzes ? `<label class="veld"><span>Naam van de keuze</span><input name="keuzetitel" value="${esc(r.keuzes.titel || "")}"></label>
+            <label class="vink"><input type="checkbox" name="naar_voorraad" ${r.keuzes.naar_voorraad ? "checked" : ""}> kies vanzelf wat bij de voorraad
+              past (bv. beleg): eerst wat gauw op moet, dan wat het minst te kopen is. Je kunt per keer nog iets anders kiezen.</label>
             ${(r.keuzes.opties || []).map((o, i) => `<div class="stap optie" data-i="${i}" data-id="${esc(o.id || "")}">
               <div class="stapkop"><b>Optie ${i + 1}</b>
                 <span class="r-knoppen"><button type="button" class="mini" data-actie="optie-weg" aria-label="Optie weghalen">×</button></span></div>
@@ -185,7 +187,7 @@ export function bewerken(main, data, id) {
         return { id: o.dataset.id || slugVan(naam) || `optie-${i + 1}`, naam, ...(keuken ? { keuken } : {}),
           ingredienten: leesRegels(o, `Optie ${naam || i + 1}`) };
       });
-      r.keuzes = { titel: form.keuzetitel.value.trim() || "Keuze", opties };
+      r.keuzes = { titel: form.keuzetitel.value.trim() || "Keuze", ...(form.naar_voorraad.checked ? { naar_voorraad: true } : {}), opties };
     }
     r.notities = form.notities.value.split("\n").map((n) => n.trim()).filter(Boolean);
     if (streng) {

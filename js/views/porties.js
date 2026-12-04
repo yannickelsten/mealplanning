@@ -2,7 +2,7 @@
 // en "Voorraad".
 import { wijzig } from "../store.js";
 import { BEWAARDAGEN, bewaardePorties, portieStatus } from "../planning.js";
-import { breuk, datumNl, duur, esc, melding, nieuwId, vandaag } from "../util.js";
+import { breuk, datumNl, duur, esc, melding, nieuwId, nl, vandaag } from "../util.js";
 import { ikoon } from "../iconen.js";
 
 const fout = (err) => melding(err.message);
@@ -31,7 +31,7 @@ function leeftijd(p) {
 // Aantal bewaarde porties op een plek als tekst: "3 porties".
 export function aantalPorties(data, plek) {
   const n = data.voorraad.porties.filter((p) => p.plek === plek).reduce((s, p) => s + p.aantal, 0);
-  return `${n} ${n === 1 ? "portie" : "porties"}`;
+  return `${nl(n, 1)} ${n === 1 ? "portie" : "porties"}`;
 }
 
 // Porties die (bijna) te lang liggen, voor de "gauw opmaken"-melding.
@@ -77,17 +77,18 @@ export function koppelPorties(root, data, klaar) {
 }
 
 // Eten / verplaatsen / weggooien van een bewaarde portie (vraagt zo nodig hoeveel en door wie).
-export function portieActie(data, p, actie, klaar) {
+// Geen vragen (wel "Ongedaan maken") bij één portie, en bij een basisrecept (hoemoes, crispy tofu):
+// dat is een bak, geen porties, dus op/weg/verplaatsen gaat over de hele bak, ook een halve.
+// `n` en `datum`: zoals gepland op het menu (n porties eten, op die dag).
+export function portieActie(data, p, actie, klaar, { n = null, datum = vandaag() } = {}) {
   const basis = data.recepten[p.recept] && !data.recepten[p.recept].porties;
-  // Eén portie verplaatsen of een basisrecept opmaken: geen vragen nodig.
-  if (p.aantal === 1 && (actie === "verplaats" || (actie === "eten" && basis))) {
-    return uitvoeren(data, p, actie, { n: 1 }).then(klaar, fout);
-  }
-  if (p.aantal === 1 && actie === "weg") return uitvoeren(data, p, actie, { n: 1 }).then(klaar, fout);
-  portieDialoog(data, p, actie, basis, klaar);
+  if (basis) return uitvoeren(data, p, actie, { n: p.aantal }).then(klaar, fout);
+  const hoeveel = n ?? (p.aantal <= 1 ? p.aantal : null);
+  if (hoeveel != null && hoeveel <= 1 && hoeveel <= p.aantal) return uitvoeren(data, p, actie, { n: hoeveel, datum }).then(klaar, fout);
+  portieDialoog(data, p, actie, basis, klaar, { n, datum });
 }
 
-function portieDialoog(data, p, actie, basis, klaar) {
+function portieDialoog(data, p, actie, basis, klaar, { n: gepland = null, datum: dag = vandaag() } = {}) {
   const eten = actie === "eten" && !basis;
   const kop = { eten: basis ? "Opgemaakt" : "Gegeten", verplaats: `Naar de ${naar(p.plek)}`, weg: "Weggegooid" }[actie];
   const dlg = document.createElement("dialog");
@@ -96,12 +97,12 @@ function portieDialoog(data, p, actie, basis, klaar) {
     <h2 class="dl-kop">${kop}</h2>
     <p class="dl-titel">${esc(titel(data, p))} <small>uit de ${p.plek}, ${esc(aantalTekst(data, p))}</small></p>
     ${p.aantal > 1 ? `<label class="veld"><span>Hoeveel?</span>
-      <input type="number" name="n" min="1" max="${p.aantal}" step="1" value="${eten ? 1 : p.aantal}"></label>` : ""}
+      <input type="number" name="n" min="1" max="${Math.ceil(p.aantal)}" step="1" value="${eten ? Math.min(gepland || 1, Math.ceil(p.aantal)) : Math.ceil(p.aantal)}"></label>` : ""}
     ${eten ? `<div class="twee">
       <fieldset class="keuzerij"><legend>Door</legend>
         <label class="vink"><input type="radio" name="wie" value="ik" checked> mij</label>
         <label class="vink"><input type="radio" name="wie" value="ander"> iemand anders</label></fieldset>
-      <label class="veld"><span>Datum</span><input type="date" name="datum" value="${vandaag()}" max="${vandaag()}" min="${p.gekookt}"></label>
+      <label class="veld"><span>Datum</span><input type="date" name="datum" value="${dag < p.gekookt ? p.gekookt : dag}" max="${vandaag()}" min="${p.gekookt}"></label>
     </div>` : ""}
     <p class="fout" hidden></p>
     <div class="knoppen"><button class="knop primair" type="submit">Opslaan</button>
@@ -113,10 +114,11 @@ function portieDialoog(data, p, actie, basis, klaar) {
   dlg.addEventListener("close", () => dlg.remove());
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    const n = form.n ? Math.round(Number(form.n.value)) : 1;
+    // Een halve portie (over van een onderdeel) telt als één: "1" neemt wat er ligt.
+    const n = Math.min(form.n ? Math.round(Number(form.n.value)) : 1, p.aantal);
     const foutEl = form.querySelector(".fout");
-    if (!(n >= 1 && n <= p.aantal)) {
-      foutEl.textContent = `Kies 1 tot ${p.aantal}.`;
+    if (!(n > 0 && n <= p.aantal)) {
+      foutEl.textContent = `Kies 1 tot ${Math.ceil(p.aantal)}.`;
       foutEl.hidden = false;
       return;
     }

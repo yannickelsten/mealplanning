@@ -1,8 +1,9 @@
 import { bewaarIngredient, laad, wijzig } from "../store.js";
 import { gram } from "../voeding.js";
-import { aansnijdbaar, BIJNA_OP, bewaren, bijnaOp, eersteOptie, gauwOp, geschatGebruikt, ingVan, minimumVan, openen, opTegen, perStuk,
-  PLEKKEN, rond, soortVan, standaardPlek, toonPartij, toonPartijen, verpakkingOpties, voorraadEenheden } from "../planning.js";
-import { dagenTot, datumNl, esc, melding, nieuwId, vandaag } from "../util.js";
+import { aansnijdbaar, BIJNA_OP, bewaren, bijnaOp, eersteOptie, gaatMee, gauwOp, geschatGebruikt, ingekochtLoggen, ingVan, minimumVan,
+  openen, opTegen, perStuk, PLEKKEN, rond, soortVan, standaardPlek, toonPartij, toonPartijen, tussendoor, verpakkingOpties,
+  voorraadEenheden } from "../planning.js";
+import { dagenTot, datumNl, esc, melding, nieuwId, nl, vandaag } from "../util.js";
 import { ikoon } from "../iconen.js";
 import { aantalPorties, koppelPorties, oudePorties, portiesHtml } from "./porties.js";
 
@@ -11,21 +12,29 @@ const fout = (err) => melding(err.message);
 const PLEKNAAM = Object.fromEntries(PLEKKEN);
 const PLEK_IKOON = { koelkast: "refrigerator", vriezer: "snowflake", kast: "archive" };
 
-// Ingrediënten waarvan de naam met de tekst begint ("melk" → "Melk (halfvol)", niet "Kokosmelk").
+// Ingrediënten die je met de tekst bedoeld kunt hebben, voor "Welke bedoel je?": de naam begint
+// ermee of bevat het als woord, ook in het enkelvoud ("uien" → Ui, "eieren" → Ei, "wortels" →
+// Wortelen). Wat met de tekst begint eerst; hooguit 8.
 function kandidaten(data, t) {
-  return Object.keys(data.ingredienten).filter((s) => data.ingredienten[s].naam.toLowerCase().startsWith(t));
+  const stam = [t, t.replace(/(eren|en|s|'s)$/, "")].filter((x) => x.length >= 2);
+  const namen = Object.keys(data.ingredienten).map((s) => [s, data.ingredienten[s].naam.toLowerCase()]);
+  const alsWoord = (n, x) => n.split(/[\s(),-]+/).some((w) => w.startsWith(x));
+  const begint = namen.filter(([, n]) => stam.some((x) => n.startsWith(x)));
+  const woord = namen.filter(([s, n]) => !begint.some(([b]) => b === s) && stam.some((x) => alsWoord(n, x)));
+  // Samengestelde woorden ("basmatirijst"), alleen bij wat langere tekst.
+  const gehad = new Set([...begint, ...woord].map(([s]) => s));
+  const binnen = namen.filter(([s, n]) => !gehad.has(s) && stam.some((x) => x.length >= 4 && n.includes(x)));
+  const kort = (a, b) => a[1].length - b[1].length || a[1].localeCompare(b[1], "nl");
+  return [...begint.sort(kort), ...woord.sort(kort), ...binnen.sort(kort)].slice(0, 8).map(([s]) => s);
 }
 
-// Zoek een ingrediënt op naam (zoals gekozen uit de lijst), op code, of op het begin van de
-// naam als dat er maar één oplevert.
+// Zoek een ingrediënt op de precieze naam (zoals gekozen uit de lijst) of op code. Nooit raden:
+// "uien" is geen Uienpoeder. Wat niet precies klopt, krijgt de vraag "Welke bedoel je?".
 export function vindIngredient(data, tekst) {
   const t = tekst.trim().toLowerCase();
   if (!t) return null;
   if (data.ingredienten[t]) return t;
-  const exact = Object.keys(data.ingredienten).find((s) => data.ingredienten[s].naam.toLowerCase() === t);
-  if (exact) return exact;
-  const k = kandidaten(data, t);
-  return k.length === 1 ? k[0] : null;
+  return Object.keys(data.ingredienten).find((s) => data.ingredienten[s].naam.toLowerCase() === t) || null;
 }
 
 export function ingredientKeuzelijst(data, id) {
@@ -43,14 +52,22 @@ function opBadge(p, data) {
   return `<span class="badge${n <= 3 ? " waarsch" : ""}" title="Op voor ${esc(datumNl(datum))}${p.tht ? " (tht)" : " (bewaaradvies)"}">${ikoon("clock")}${tekst}</span>`;
 }
 
-// "in huis", met een schatting hoeveel er nog is als je er al mee gekookt hebt. "bijna op?"
-// volgt dezelfde regel als de boodschappenlijst (kruiden hooguit eens per maand).
-function inHuisTekst(p, data) {
+// Hoeveel er is: "3 blokken", of "in huis" met een schatting hoeveel er nog is als je er al mee
+// gekookt hebt. Wat je ook tussendoor eet: "hooguit …", en de schatting komt uit hoe lang het
+// meestal meegaat. "bijna op?" volgt dezelfde regel als de boodschappenlijst (kruiden hooguit eens
+// per maand).
+function hvTekst(p, data) {
+  const los = tussendoor(data, p.ingredient);
+  const n = los && gaatMee(data, soortVan(data, p.ingredient));
+  const titel = !los ? "Geschat uit wat je sinds het kopen gekookt hebt"
+    : n ? `Je eet het ook tussendoor; het gaat meestal ±${nl(n)} dagen mee (uit je aankopen)`
+    : "Je eet het ook tussendoor; na een paar keer kopen weet de app hoe lang het meegaat";
+  const met = p.hoeveelheid != null ? esc(toonPartij(p, data)) : "";
+  if (bijnaOp([p], data) != null) return `${met ? `${met} ` : ""}<span class="badge waarsch" title="${esc(titel)}">${ikoon("circle-help")}bijna op?</span>`;
+  if (met) return los ? `<span title="${esc(titel)}">${met}</span>` : met;
   const g = geschatGebruikt(p, data);
-  const titel = "Geschat uit wat je sinds het kopen gekookt hebt";
-  if (bijnaOp([p], data) != null) return `<span class="badge waarsch" title="${titel}">${ikoon("circle-help")}bijna op?</span>`;
-  if (g == null || g < 0.1 || g >= BIJNA_OP) return `<small>in huis</small>`;
-  return `<small title="${titel}">in huis · nog ±${Math.max(0, 100 - Math.round(g * 10) * 10)}%</small>`;
+  if (g == null || g < 0.1 || g >= BIJNA_OP) return `<small${los ? ` title="${esc(titel)}"` : ""}>in huis</small>`;
+  return `<small title="${esc(titel)}">in huis · nog ±${Math.max(0, 100 - Math.round(g * 10) * 10)}%</small>`;
 }
 
 // De partijen van één soort (alle varianten) vóór een actie, en een functie die ze terugzet (voor
@@ -130,7 +147,7 @@ export function voorraad(main, data) {
       <span class="v-naam">${metPlek ? `<span class="v-plek" title="${PLEKNAAM[p.plek]}">${ikoon(PLEK_IKOON[p.plek])}</span>` : ""}${esc(ing?.naam || p.ingredient)}
         ${ing ? "" : `<span class="badge waarsch">onbekend ingrediënt</span>`}
         ${onbekendGewicht ? `<span class="badge waarsch" title="Tik om het gewicht in te vullen">gewicht per ${esc(p.eenheid)}?</span>` : ""}</span>
-      <span class="v-hv">${p.hoeveelheid != null ? esc(toonPartij(p, data)) : inHuisTekst(p, data)}</span>
+      <span class="v-hv">${hvTekst(p, data)}</span>
       <span class="v-tht">${opBadge(p, data)}</span>
       <span class="v-acties">
         ${openKnop(p, data)}
@@ -266,7 +283,9 @@ function partijDialoog(data, p, klaar) {
       opties.unshift({ waarde: `${p.ingredient}|${p.eenheid}`, slug: p.ingredient, eenheid: p.eenheid, tekst: p.eenheid });
     }
     // Bestaande partij: wat er stond; anders de verpakking van het gekozen merk, of de eerste (wat je normaal koopt).
-    const gekozen = (p?.eenheid && `${p.ingredient}|${p.eenheid}`) || (slug ? eersteOptie(opties, slug)?.waarde : "|g");
+    // Uien, citroenen e.d. (per stuk): stuks, want "5" betekent vijf uien, geen vijf netten.
+    const losseStuks = slug && perStuk(ingVan(data, slug)) && opties.find((o) => o.eenheid === "stuk")?.waarde;
+    const gekozen = (p?.eenheid && `${p.ingredient}|${p.eenheid}`) || losseStuks || (slug ? eersteOptie(opties, slug)?.waarde : "|g");
     form.wat.innerHTML = opties.map((o) => `<option value="${esc(o.waarde)}" ${o.waarde === gekozen ? "selected" : ""}>${esc(o.tekst)}</option>`).join("");
   };
   const dlg = document.createElement("dialog");
@@ -295,7 +314,7 @@ function partijDialoog(data, p, klaar) {
       </div>
       <div class="twee">
         <label class="veld"><span>Geopend</span><input name="geopend" type="date" max="${vandaag()}" value="${p?.geopend || ""}"><small>leeg = nog dicht</small></label>
-        <label class="veld"><span>Houdbaar tot (tht)</span><input name="tht" type="date" value="${p?.tht || ""}"><small>alleen als je die wilt gebruiken</small></label>
+        <label class="veld"><span>Houdbaar tot (tht)</span><input name="tht" type="date" value="${p?.tht || ""}"><small>gaat altijd voor; later = "nog goed"</small></label>
       </div>
       <div class="twee">
         <label class="veld"><span>Altijd minstens in huis</span><input name="minimum" type="number" step="any" min="0"
@@ -370,6 +389,14 @@ function partijDialoog(data, p, klaar) {
   };
   form.ingredient?.addEventListener("input", ingredientGekozen);
   form.ingredient?.addEventListener("change", ingredientGekozen);
+  foutEl.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-kies-ing]");
+    if (!b) return;
+    form.ingredient.value = data.ingredienten[b.dataset.kiesIng].naam;
+    foutEl.hidden = true;
+    ingredientGekozen();
+    form.hoeveelheid.focus();
+  });
   form.wat.addEventListener("change", () => {
     delete form.gewicht.dataset.zelf;
     const ing = huidig();
@@ -392,9 +419,13 @@ function partijDialoog(data, p, klaar) {
     ev.preventDefault();
     if (!p) slug = vindIngredient(data, form.ingredient.value);
     if (!slug) {
+      // Niet precies een naam: vragen welke, met de namen om aan te tikken.
       const t = form.ingredient.value.trim().toLowerCase();
-      const k = t ? kandidaten(data, t).map((x) => data.ingredienten[x].naam) : [];
-      return toonFout(k.length > 1 && k.length <= 8 ? `Welke bedoel je: ${k.join(", ")}?` : "Kies een ingrediënt uit de lijst.");
+      const k = t ? kandidaten(data, t) : [];
+      if (!k.length) return toonFout("Niet gevonden. Kies een ingrediënt uit de lijst.");
+      foutEl.innerHTML = `Welke bedoel je? ${k.map((s) => `<button type="button" class="linkknop" data-kies-ing="${esc(s)}">${esc(data.ingredienten[s].naam)}</button>`).join(", ")}`;
+      foutEl.hidden = false;
+      return;
     }
     const lot = partijSlug(); // de gekozen variant (pot of pak), anders het ingrediënt zelf
     const ing = ingVan(data, lot);
@@ -446,10 +477,20 @@ function partijDialoog(data, p, klaar) {
       ...(form.gekocht.value ? { gekocht: form.gekocht.value } : {}),
       ...(form.geopend.value ? { geopend: form.geopend.value } : {}),
       ...(form.tht.value ? { tht: form.tht.value } : {}),
-      ...(p?.geteld && h == null ? { geteld: p.geteld } : {}),
+      ...(p?.geteld && (h == null || tussendoor(data, lot)) ? { geteld: p.geteld } : {}),
     };
     // Ongedaan maken zet de hele soort terug (de partij kan van variant veranderd zijn).
     const voor = kopie(data, p?.ingredient || lot);
+    // Iets nieuws met een koopdatum: ook in het logboek (daaruit leert de app hoe lang iets meegaat).
+    let logIds = [];
+    if (!p && velden.gekocht) {
+      try {
+        await wijzig("logboek", (doc) => { logIds = ingekochtLoggen(doc, data, [lot], velden.gekocht); });
+      } catch (err) {
+        return toonFout(err.message);
+      }
+    }
+    const terug = terugzetten(data, p?.ingredient || lot, voor);
     opslaan((doc) => {
       if (p) {
         const i = doc.ingredienten.findIndex((x) => x.id === p.id);
@@ -462,7 +503,10 @@ function partijDialoog(data, p, klaar) {
         && !x.geopend && !x.tht && x.plek === velden.plek && x.eenheid === eenheid && x.gekocht === velden.gekocht && x.hoeveelheid != null);
       if (zelfde) zelfde.hoeveelheid = rond(zelfde.hoeveelheid + velden.hoeveelheid, eenheid, e);
       else doc.ingredienten.push({ id: nieuwId(), ingredient: lot, ...velden });
-    }, p ? "Opgeslagen" : `${ing.naam} staat in de voorraad`, terugzetten(data, p?.ingredient || lot, voor));
+    }, p ? "Opgeslagen" : `${ing.naam} staat in de voorraad`, async () => {
+      if (logIds.length) await wijzig("logboek", (doc) => { doc.ingekocht = (doc.ingekocht || []).filter((x) => !logIds.includes(x.id)); });
+      await terug();
+    });
   });
   dlg.showModal();
   (form.ingredient || form.hoeveelheid).focus();

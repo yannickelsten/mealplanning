@@ -1,9 +1,9 @@
 // Logboek: wat je at (voeding per dag t.o.v. je doel), wat je kookte, en per ingrediënt wat je
 // gebruikte, opmaakte en weggooide.
 import { wijzig } from "../store.js";
-import { benodigd, kookbeurtOpMenu, rond, toonHoeveelheid, voedingPerDag } from "../planning.js";
+import { benodigd, kiesKeuze, kookbeurtOpMenu, rond, teruggeven, toonHoeveelheid, voedingPerDag, zonderKoken } from "../planning.js";
 import { datumNl, esc, melding, nl, plusDagen, vandaag } from "../util.js";
-import { gekookt } from "./gekookt.js";
+import { gegeten, gekookt } from "./gekookt.js";
 import { ikoon } from "../iconen.js";
 
 const f = { periode: 14, logAlles: false };
@@ -182,7 +182,13 @@ export function logboek(main, data) {
     const r = data.recepten[main.querySelector("#log-recept").value];
     if (!r) return melding("Kies eerst een recept");
     const g = kookbeurtOpMenu(data, r.id);
-    gekookt({ data, recept: r, porties: g?.porties || r.porties || 1, keuze: g?.keuze || r.keuzes?.opties?.[0]?.id,
+    // Zonder koken (boterhammen): vandaag gegeten, meteen in het logboek.
+    if (zonderKoken(r, data)) {
+      const plan = g?.dag && g.dag <= vandaag() ? g : null;
+      return gegeten(data, { recept: r, porties: plan?.porties || r.porties || 1, keuze: plan?.keuze, menuId: plan?.id })
+        .then(({ data: d, terug }) => { melding(`${r.titel}: gegeten`, terug); herteken(d); }, fout);
+    }
+    gekookt({ data, recept: r, porties: g?.porties || r.porties || 1, keuze: kiesKeuze(r, data, g?.keuze),
       menuId: g?.id, klaar: herteken });
   });
   main.querySelectorAll("[data-logweg]").forEach((b) => b.addEventListener("click", async () => {
@@ -194,17 +200,32 @@ export function logboek(main, data) {
       if (!confirm(`${titel} (${datumNl(m.datum)}) uit het logboek halen?`)) return;
       return wijzig("logboek", (doc) => { doc.maaltijden = doc.maaltijden.filter((x) => x.id !== id); }).then(herteken, fout);
     }
-    // Koken weghalen = alsof het niet gebeurd is: ook wat je toen at en de porties die
-    // er nog van bewaard liggen. (Gebruikte ingrediënten komen niet terug in de voorraad.)
-    const nogBewaard = data.voorraad.porties.filter((p) => p.kookId === id).reduce((s, p) => s + p.aantal, 0);
+    // Koken weghalen = alsof het niet gebeurd is: ook wat je toen at en de porties die er nog van
+    // bewaard liggen, en wat het uit de voorraad haalde komt terug (teruggeven).
+    const k = data.logboek.gekookt.find((x) => x.id === id);
+    const nogBewaard = Math.round(data.voorraad.porties.filter((p) => p.kookId === id).reduce((s, p) => s + p.aantal, 0) * 100) / 100;
+    const terugNaam = [...new Set((k?.afgeboekt || []).map((a) => (data.ingredienten[a.ingredient]?.naam || a.ingredient).toLowerCase()))];
     if (!confirm(`${titel} gekookt op ${datumNl(m.datum)} uit het logboek halen?`
-      + (nogBewaard ? `\nDe ${nogBewaard} bewaarde ${nogBewaard === 1 ? "portie" : "porties"} hiervan ${nogBewaard === 1 ? "verdwijnt" : "verdwijnen"} ook uit de voorraad.` : ""))) return;
+      + (nogBewaard ? `\nDe ${nl(nogBewaard, 2)} bewaarde ${nogBewaard === 1 ? "portie" : "porties"} hiervan ${nogBewaard === 1 ? "verdwijnt" : "verdwijnen"} ook uit de voorraad.` : "")
+      + (terugNaam.length ? `\nTerug in de voorraad: ${terugNaam.slice(0, 6).join(", ")}${terugNaam.length > 6 ? ` (+${terugNaam.length - 6})` : ""}.` : ""))) return;
     try {
+      const voorLog = { gekookt: data.logboek.gekookt.filter((x) => x.id === id), maaltijden: data.logboek.maaltijden.filter((x) => x.kookId === id && !x.uit) };
+      let voorVoorraad = null;
       let d = await wijzig("logboek", (doc) => {
         doc.gekookt = doc.gekookt.filter((x) => x.id !== id);
         doc.maaltijden = doc.maaltijden.filter((x) => !(x.kookId === id && !x.uit));
       });
-      if (nogBewaard) d = await wijzig("voorraad", (doc) => { doc.porties = doc.porties.filter((p) => p.kookId !== id); });
+      if (nogBewaard || k?.afgeboekt || k?.onderdelen) {
+        d = await wijzig("voorraad", (doc) => {
+          voorVoorraad = JSON.parse(JSON.stringify(doc));
+          doc.porties = doc.porties.filter((p) => p.kookId !== id);
+          if (k) teruggeven(doc, data, k, k.datum);
+        });
+      }
+      melding(terugNaam.length ? "Uit het logboek gehaald, ingrediënten terug in de voorraad" : "Uit het logboek gehaald", async () => {
+        await wijzig("logboek", (doc) => { doc.gekookt.push(...voorLog.gekookt); doc.maaltijden.push(...voorLog.maaltijden); });
+        if (voorVoorraad) await wijzig("voorraad", (doc) => { doc.ingredienten = voorVoorraad.ingredienten; doc.porties = voorVoorraad.porties; });
+      });
       herteken(d);
     } catch (err) {
       fout(err);

@@ -306,7 +306,9 @@ input:focus, select:focus, button:focus-visible, a:focus-visible { outline: 2px 
 .kz-titel { font: 400 1.02rem/1.25 var(--serif); }
 .kz-item small { color: var(--zacht); font-size: .78rem; }
 .wr-los { border: 1px solid var(--waarsch); background: var(--waarsch-zacht); border-radius: 6px; padding: 8px 10px; margin-bottom: 14px; }
-.wr-loskop { font: 400 1.1rem var(--serif); margin: 0 0 6px; color: var(--waarsch); }
+.wr-loskop { font: 400 1.1rem var(--serif); margin: 0 0 6px; color: var(--waarsch);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.wr-loskop .knop { font: .82rem var(--sans); color: var(--inkt); }
 .wr-lostegels { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; }
 .na-rooster { display: flex; flex-wrap: wrap; gap: 8px; }
 /* voorstel (nog niet op het menu) */
@@ -739,6 +741,11 @@ details.voor p { margin: 6px 0 0; }
 .b-detail { color: var(--zacht); flex-basis: 100%; padding-left: 28px; order: 3; }
 .b-acties { display: flex; gap: 4px; margin-left: auto; }
 .b-item.af .b-naam, .b-item.af .b-hv { text-decoration: line-through; color: var(--zacht); }
+/* afgevinkt: hoeveel je pakte, aan te tikken (In je mandje) */
+.b-item.af .b-mandje { font: inherit; background: none; border: 0; cursor: pointer; color: var(--inkt);
+  text-decoration: underline dotted; padding: 4px 6px; margin: -4px -2px; display: inline-flex; align-items: center; gap: 4px; }
+.b-mandje .ik { width: 14px; height: 14px; color: var(--zacht); }
+.mandje-regels { padding-left: 0; }
 .b-nakijken .b-detail { flex-basis: auto; padding-left: 0; order: 0; }
 .b-klaar { margin: 20px 0; }
 /* "Klaar met winkelen": per ingrediënt wat je kocht (hoeveel + welke verpakking) en waar het heen gaat */

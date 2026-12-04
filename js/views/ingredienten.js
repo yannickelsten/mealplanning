@@ -213,6 +213,7 @@ export function ingredientForm(main, data, slug) {
       rek.per_stuk && "per stuk", rek.dichtheid && `dichtheid ${nl(rek.dichtheid, 2)}`].filter(Boolean).join(" · "),
     bewaren: `${bw.plek}, dicht ±${bw.dagen} dagen, open ±${bw.open} dagen${bw.open_plek !== bw.plek ? ` in de ${bw.open_plek}` : ""}${ing.bewaren ? "" : " (groepsadvies)"}`,
     kenmerken: [ing.vlees && "vlees of vis", ing.verwaarloosbaar && "verwaarloosbaar", ing.altijd_in_huis && "altijd in huis",
+      ing.tussendoor && "eet je ook tussendoor",
       ing.eigen_weging && "anders gewogen", ing.controleren && "nog controleren"].filter(Boolean).join(" · ") || "geen bijzonderheden",
   };
   const blok = (titel, samen, inhoud, open = nieuw) => `<details class="sectie"${open ? " open" : ""}>
@@ -267,6 +268,8 @@ export function ingredientForm(main, data, slug) {
         <label class="vink"><input type="checkbox" name="vlees" ${ing.vlees ? "checked" : ""}> vlees of vis (niet vegetarisch)</label>
         <label class="vink"><input type="checkbox" name="verwaarloosbaar" ${ing.verwaarloosbaar ? "checked" : ""}> verwaarloosbaar (kruiden, zout: telt niet mee)</label>
         <label class="vink"><input type="checkbox" name="altijd_in_huis" ${ing.altijd_in_huis ? "checked" : ""}> altijd in huis (water): nooit op de boodschappenlijst of in de voorraad</label>
+        ${isVariant ? "" : `<label class="vink"><input type="checkbox" name="tussendoor" ${ing.tussendoor ? "checked" : ""}> eet je ook tussendoor of op brood
+          (brood, komkommer, pindakaas): de voorraad is dan "hooguit", en de app leert uit je aankopen hoe lang het meegaat</label>`}
         ${isVariant ? `<label class="vink"><input type="checkbox" name="eigen_weging" ${ing.eigen_weging ? "checked" : ""}> anders gewogen dan
           ${esc(naamVan(ing.soort))} (bv. incl. vocht): telt apart op de boodschappenlijst en in de voorraad</label>` : ""}
         <label class="vink"><input type="checkbox" name="controleren" ${ing.controleren ? "checked" : ""}> nog controleren</label>
@@ -380,7 +383,7 @@ export function ingredientForm(main, data, slug) {
     const sn = form.stuknaam.value.split("/").map((x) => x.trim()).filter(Boolean);
     const opt = { tag: form.tag.value.trim() || null, dichtheid: getal("dichtheid"),
       vlees: form.vlees.checked || null, verwaarloosbaar: form.verwaarloosbaar.checked || null,
-      altijd_in_huis: form.altijd_in_huis.checked || null,
+      altijd_in_huis: form.altijd_in_huis.checked || null, tussendoor: (!uit.soort && form.tussendoor?.checked) || null,
       eigen_weging: (uit.soort && form.eigen_weging?.checked) || null,
       controleren: form.controleren.checked || null, per_stuk: form.per_stuk.checked || null,
       stuknaam: sn.length ? [sn[0], sn[1] || `${sn[0]}s`] : null };

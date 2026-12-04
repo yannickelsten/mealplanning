@@ -1,9 +1,9 @@
 import { laad, taak, wijzig } from "../store.js";
 import { gram } from "../voeding.js";
-import { aanbiedingenVan, aanbiedingTekst, besteVerpakking, boodschappenlijst, eersteOptie, heeftAanbiedingen, ingVan, inVoorraad,
-  koopAdvies, normaalPrijs, PLEKKEN, prijsVan, prijsVanPakken, rond, sleutelExtra, soortVan, standaardPlek, teKoken,
-  toonHoeveelheid, toonPartijen, verpakkingen, verpakkingOpties, voorraadEenheden } from "../planning.js";
-import { breuk, datumNl, esc, euro, groepNaam, melding, nieuwId, nl, vandaag } from "../util.js";
+import { aanbiedingenVan, aanbiedingTekst, besteVerpakking, boodschappenlijst, eersteOptie, gaatMee, heeftAanbiedingen, ingekochtLoggen,
+  ingVan, inVoorraad, koopAdvies, normaalPrijs, opTegen, partijenVan, PLEKKEN, prijsVan, prijsVanPakken, rond, sleutelExtra, soortVan,
+  standaardPlek, teKoken, toonHoeveelheid, toonPartijen, tussendoor, verpakkingen, verpakkingOpties, voorraadEenheden } from "../planning.js";
+import { breuk, dagenTot, datumNl, esc, euro, groepNaam, melding, nieuwId, nl, vandaag } from "../util.js";
 import { ikoon } from "../iconen.js";
 import { ingredientKeuzelijst, vindIngredient } from "./voorraad.js";
 
@@ -52,6 +52,88 @@ function koopPakken(x, data) {
   return samen;
 }
 
+// Een regel "hoeveel + welke verpakking" (Klaar met winkelen, In je mandje).
+const regelHtml = (opties, x) => `<div class="ar-regel">
+    <input type="number" min="0" step="any" inputmode="decimal" value="${x.hoeveelheid}" placeholder="genoeg" aria-label="Hoeveel">
+    <select aria-label="Wat">${opties.map((o) => `<option value="${esc(o.waarde)}" ${o.waarde === x.waarde ? "selected" : ""}>${esc(o.tekst)}</option>`).join("")}</select>
+    <button type="button" class="mini" data-regelweg aria-label="Weghalen" title="Weghalen">×</button>
+  </div>`;
+
+// De regels in `el` lezen: [{optie, hoeveelheid|null}], of een foutmelding (tekst).
+function leesRegels(el, opties, naam) {
+  const uit = [];
+  for (const r of el.querySelectorAll(".ar-regel")) {
+    const t = r.querySelector("input").value.trim();
+    const h = t === "" ? null : Number(t.replace(",", "."));
+    if (h != null && !(h > 0)) return `${naam}: vul een hoeveelheid groter dan 0 in, of laat het leeg.`;
+    uit.push({ optie: opties.find((o) => o.waarde === r.querySelector("select").value), hoeveelheid: h });
+  }
+  return uit;
+}
+
+// Wat er volgens de lijst (of wat je al in je mandje zette) gekocht wordt: [{waarde, hoeveelheid}].
+function beginRegels(data, r, opties) {
+  const e = data.eenheden;
+  const bestaat = (w) => opties.some((o) => o.waarde === w);
+  const mandje = (data.boodschappen.mandje || {})[r.sleutel];
+  let regels = mandje ? mandje.map((q) => ({ waarde: `${q.ingredient}|${q.eenheid}`, hoeveelheid: q.hoeveelheid ?? "" }))
+    : r.standaard.map((q) => ({ waarde: `${q.slug}|${q.eenheid}`, hoeveelheid: rond(q.hoeveelheid, q.eenheid, e) }));
+  regels = regels.filter((x) => bestaat(x.waarde) && voorraadEenheden(e).includes(x.waarde.split("|")[1]));
+  if (!regels.length) {
+    const pak = eersteOptie(opties, r.slug);
+    regels = [{ waarde: pak.waarde, hoeveelheid: pak.gram && (r.extraId || r.alleenOp) ? 1 : "" }];
+  }
+  return regels;
+}
+
+// "3 blikken", "1 zak + 2 stuks"; zonder hoeveelheid "in huis".
+function mandjeTekst(data, lijst) {
+  const met = lijst.filter((q) => q.hoeveelheid != null);
+  return met.length ? toonHoeveelheid(met, data.eenheden, ingVan(data, met[0].ingredient)) : "in huis";
+}
+
+// "In je mandje": meer of iets anders gepakt dan op de lijst staat? Meteen hier invullen; het
+// staat dan al zo klaar bij "Klaar met winkelen". Bewaard in boodschappen.json (mandje).
+function mandjeDialoog(data, r, klaar) {
+  const opties = verpakkingOpties(data, r.slug);
+  const dlg = document.createElement("dialog");
+  dlg.className = "dialoog";
+  dlg.innerHTML = `<form novalidate>
+    <h2 class="dl-kop">In je mandje</h2>
+    <p class="dl-titel">${esc(r.naam)}${r.hv ? ` <small>op de lijst: ${esc(r.hv)}</small>` : ""}</p>
+    <div class="ar-regels mandje-regels">${beginRegels(data, r, opties).map((x) => regelHtml(opties, x)).join("")}</div>
+    <p><button type="button" class="linkknop" data-regel>+ nog iets</button></p>
+    <p class="fout" hidden></p>
+    <div class="knoppen"><button class="knop primair" type="submit">Opslaan</button>
+      <button class="knop" type="button" data-annuleer>Annuleren</button></div>
+  </form>`;
+  document.body.append(dlg);
+  const form = dlg.querySelector("form");
+  const regelsEl = dlg.querySelector(".ar-regels");
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.querySelector("[data-annuleer]").addEventListener("click", () => dlg.close());
+  form.addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-regel]")) regelsEl.insertAdjacentHTML("beforeend", regelHtml(opties, { waarde: opties[0].waarde, hoeveelheid: "" }));
+    else if (ev.target.closest("[data-regelweg]") && regelsEl.querySelectorAll(".ar-regel").length > 1) ev.target.closest(".ar-regel").remove();
+  });
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const foutEl = dlg.querySelector(".fout");
+    const regels = leesRegels(regelsEl, opties, r.naam);
+    if (typeof regels === "string") { foutEl.textContent = regels; foutEl.hidden = false; return; }
+    const lijst = regels.map(({ optie, hoeveelheid }) => ({ ingredient: optie.slug, ...(hoeveelheid != null ? { hoeveelheid } : {}), eenheid: optie.eenheid }));
+    wijzig("boodschappen", (doc) => {
+      (doc.mandje ||= {})[r.sleutel] = lijst;
+      if (!doc.afgevinkt.includes(r.sleutel)) doc.afgevinkt.push(r.sleutel);
+    }).then((d) => { dlg.close(); melding(`${r.naam}: ${mandjeTekst(data, lijst)} in je mandje`); klaar(d); }, (err) => {
+      foutEl.textContent = err.message;
+      foutEl.hidden = false;
+    });
+  });
+  dlg.showModal();
+  regelsEl.querySelector("input")?.focus();
+}
+
 export function boodschappen(main, data) {
   const herteken = (d) => boodschappen(main, d);
   const lijst = boodschappenlijst(data);
@@ -65,8 +147,9 @@ export function boodschappen(main, data) {
       // In hele verpakkingen, met zo min mogelijk over: "1 pot (400g nodig)" (zie besteVerpakking).
       const alleenOp = x.opgemaakt && !x.rest.length;
       let pakken = koopPakken(x, data);
-      // Op en verder niets nodig: één verpakking van wat je normaal koopt (als bekend is hoe je het koopt).
-      if (alleenOp) {
+      // Op, of het hoeft er alleen te zijn (boterhammen), en verder niets nodig: één verpakking van
+      // wat je normaal koopt (als bekend is hoe je het koopt).
+      if (!x.rest.length) {
         const v = verpakkingen(data, x.slug)[0];
         pakken = v ? [{ slug: v.slug, hoeveelheid: 1, eenheid: v.eenheid, gram: v.gram }] : null;
       }
@@ -127,11 +210,20 @@ export function boodschappen(main, data) {
   const totaal = metPrijs.reduce((s, r) => s + r.prijs, 0);
   const onderdelen = lijst.onderdelen.reduce((m, o) => m.set(o.recept, (m.get(o.recept) || 0) + o.keer), new Map());
 
+  // Hoeveel. Afgevinkt (in je mandje): aan te tikken om te zeggen dat je meer of iets anders pakte.
+  const mandje = data.boodschappen.mandje || {};
+  const hvHtml = (r) => {
+    if (af.has(r.sleutel) && r.ing) {
+      return ` <button type="button" class="b-hv b-mandje" data-mandje title="Meer of iets anders gepakt? Pas het hier aan">${
+        esc(mandje[r.sleutel] ? mandjeTekst(data, mandje[r.sleutel]) : r.hv || "hoeveel?")}${ikoon("pencil")}</button>`;
+    }
+    return r.hv ? ` <span class="b-hv">${esc(r.hv)}</span>` : "";
+  };
   // Eén regel: vinkje, naam, hoeveel, prijs. Eronder één korte reden; ▾ toont de rest.
   // "Niet nodig" doet wat past: iets dat op was niet opnieuw voorstellen, anders "heb ik al" (in huis).
   const rijHtml = (r) => `<li class="b-item${af.has(r.sleutel) ? " af" : ""}" data-sleutel="${esc(r.sleutel)}">
     <label class="b-vink"><input type="checkbox" ${af.has(r.sleutel) ? "checked" : ""}>
-      <span class="b-tekst"><span class="b-naam">${esc(r.naam)}</span>${r.hv ? ` <span class="b-hv">${esc(r.hv)}</span>` : ""}${actieHtml(r.actie, data)}</span></label>
+      <span class="b-tekst"><span class="b-naam">${esc(r.naam)}</span>${hvHtml(r)}${actieHtml(r.actie, data)}</span></label>
     ${r.prijs != null ? `<span class="b-prijs">±${esc(euro(r.prijs))}</span>` : ""}
     <span class="b-acties">
       ${r.detail ? `<button class="ikoonknop stil draai" data-meer aria-expanded="false" aria-label="Meer over ${esc(r.naam)}" title="Meer">${ikoon("chevron-down")}</button>` : ""}
@@ -181,7 +273,8 @@ export function boodschappen(main, data) {
     ${aantalAf ? `<div class="knoppen b-klaar"><button class="knop primair" id="naar-voorraad">${ikoon("check")}Klaar met winkelen (${aantalAf})</button></div>` : ""}
     ${nakijken.length ? `<section class="categorie b-nakijken"><h2 class="met-ik">${ikoon("circle-help")}Even nakijken <small>bijna op?</small></h2>
       <ul class="blijst">${nakijken.map((x) => `<li class="b-item" data-slug="${esc(x.slug)}">
-        <span class="b-naam" title="Naar schatting ±${nl(Math.min(100, Math.round(x.bijnaOp * 10) * 10))}% gebruikt sinds het kopen">${esc(x.ing.naam)}</span>
+        <span class="b-naam" title="${esc(tussendoor(data, x.slug) ? `Gaat meestal ±${nl(gaatMee(data, x.slug))} dagen mee (uit je aankopen)`
+          : `Naar schatting ±${nl(Math.min(100, Math.round(x.bijnaOp * 10) * 10))}% gebruikt sinds het kopen`)}">${esc(x.ing.naam)}</span>
         <span class="b-acties"><button class="ikoonknop" data-genoeg title="Nog genoeg (de app begint opnieuw met tellen)" aria-label="Nog genoeg">${ikoon("check")}</button>
           <button class="ikoonknop" data-kopen title="Op de lijst" aria-label="Op de lijst">${ikoon("shopping-cart")}</button></span></li>`).join("")}</ul></section>` : ""}
     ${inHuis.length ? `<details class="b-inhuis"><summary>Al in huis (${inHuis.length})</summary>
@@ -241,8 +334,16 @@ export function boodschappen(main, data) {
       const s = new Set(doc.afgevinkt.filter((k) => huidige.has(k)));
       if (cb.checked) s.add(sleutel); else s.delete(sleutel);
       doc.afgevinkt = [...s];
+      // In je mandje: alleen wat afgevinkt is.
+      if (doc.mandje) for (const k of Object.keys(doc.mandje)) if (!s.has(k)) delete doc.mandje[k];
+      if (doc.mandje && !Object.keys(doc.mandje).length) delete doc.mandje;
       delete doc.gekocht; // van vroeger: hoeveel je kocht vul je nu in bij "Klaar met winkelen"
     }).then(herteken, fout);
+  }));
+
+  main.querySelectorAll("[data-mandje]").forEach((b) => b.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    mandjeDialoog(data, rijen.find((x) => x.sleutel === b.closest("li").dataset.sleutel), herteken);
   }));
 
   // ▾: de rest van de uitleg (in huis, aanbieding, wanneer nodig).
@@ -267,7 +368,7 @@ export function boodschappen(main, data) {
   main.querySelectorAll("[data-genoeg]").forEach((b) => b.addEventListener("click", () => {
     const slug = b.closest("li").dataset.slug;
     const naam = data.ingredienten[slug]?.naam || slug;
-    const vanSoort = (p) => soortVan(data, p.ingredient) === slug && p.hoeveelheid == null;
+    const vanSoort = (p) => soortVan(data, p.ingredient) === slug && (p.hoeveelheid == null || tussendoor(data, slug));
     const voor = data.voorraad.ingredienten.filter(vanSoort).map((p) => ({ ...p }));
     wijzig("voorraad", (doc) => {
       for (const p of doc.ingredienten.filter(vanSoort)) p.geteld = vandaag();
@@ -333,28 +434,29 @@ export function boodschappen(main, data) {
 // variant: pot of pak), hoeveel en waar het heen gaat; alles al ingevuld zoals op de lijst. Leeg =
 // "in huis, genoeg". Niet gekocht (uitgevinkt) blijft op de lijst. Dingen zonder ingrediënt
 // (wc-papier) gaan gewoon van de lijst.
+// Van iets dat je ook tussendoor eet: wat er nog lag (een "hooguit"-voorraad). Waarschijnlijk op als
+// het over datum is of langer ligt dan het meestal meegaat; dat staat dan al aangevinkt.
+function vorigeKeer(data, slug) {
+  if (!tussendoor(data, slug)) return null;
+  const oud = partijenVan(data, slug);
+  if (!oud.length) return null;
+  const n = gaatMee(data, soortVan(data, slug));
+  const weg = (p) => (opTegen(p, data) && dagenTot(opTegen(p, data)) < 0) || (n && (p.geteld || p.gekocht) && -dagenTot(p.geteld || p.gekocht) >= n);
+  const sinds = oud.map((p) => p.gekocht).filter(Boolean).sort()[0];
+  return { oud, op: oud.every(weg), tekst: `${toonPartijen(oud, data)}${sinds ? `, gekocht ${datumNl(sinds)}` : ""}` };
+}
+
 function afrekenen(data, gekocht, klaar) {
   const e = data.eenheden;
   const items = gekocht.filter((r) => r.ing).map((r) => {
     const opties = verpakkingOpties(data, r.slug);
-    const bestaat = (w) => opties.some((o) => o.waarde === w);
-    // Beginstand: wat de lijst voorstelde (verpakkingen of hoeveelheden), anders één verpakking.
-    let regels = r.standaard.map((q) => ({ waarde: `${q.slug}|${q.eenheid}`, hoeveelheid: rond(q.hoeveelheid, q.eenheid, e) }))
-      .filter((x) => bestaat(x.waarde) && voorraadEenheden(e).includes(x.waarde.split("|")[1]));
-    if (!regels.length) {
-      const pak = eersteOptie(opties, r.slug);
-      regels = [{ waarde: pak.waarde, hoeveelheid: pak.gram && (r.extraId || r.alleenOp) ? 1 : "" }];
-    }
+    // Beginstand: wat je in je mandje zette, anders wat de lijst voorstelde, anders één verpakking.
+    const regels = beginRegels(data, r, opties);
     const eerste = opties.find((o) => o.waarde === regels[0].waarde);
-    return { r, opties, regels, plek: standaardPlek(ingVan(data, eerste?.slug || r.slug), data) };
+    return { r, opties, regels, plek: standaardPlek(ingVan(data, eerste?.slug || r.slug), data), vorige: vorigeKeer(data, r.slug) };
   });
   const zonder = gekocht.filter((r) => !r.ing);
 
-  const regelHtml = (it, x) => `<div class="ar-regel">
-      <input type="number" min="0" step="any" inputmode="decimal" value="${x.hoeveelheid}" placeholder="genoeg" aria-label="Hoeveel">
-      <select aria-label="Wat">${it.opties.map((o) => `<option value="${esc(o.waarde)}" ${o.waarde === x.waarde ? "selected" : ""}>${esc(o.tekst)}</option>`).join("")}</select>
-      <button type="button" class="mini" data-regelweg aria-label="Weghalen" title="Weghalen">×</button>
-    </div>`;
   const dlg = document.createElement("dialog");
   dlg.className = "dialoog";
   dlg.innerHTML = `<form novalidate>
@@ -362,9 +464,11 @@ function afrekenen(data, gekocht, klaar) {
     <p class="hint">Pas aan wat je anders kocht. Leeg = "in huis"; uitgevinkt blijft op de lijst.</p>
     <ul class="afrekenen">${items.map((it, i) => `<li data-i="${i}">
       <label class="vink ar-naam"><input type="checkbox" data-mee checked> <b>${esc(it.r.naam)}</b></label>
-      <div class="ar-regels">${it.regels.map((x) => regelHtml(it, x)).join("")}</div>
+      <div class="ar-regels">${it.regels.map((x) => regelHtml(it.opties, x)).join("")}</div>
       <div class="ar-onder"><button type="button" class="linkknop" data-regel>+ nog iets</button>
         <select data-plek aria-label="Waar">${PLEKKEN.map(([p, n]) => `<option value="${p}" ${p === it.plek ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+      ${it.vorige ? `<label class="vink ar-vorige" title="Je eet het ook tussendoor, dus de app weet niet precies wat er nog is"><input type="checkbox" data-vorige ${it.vorige.op ? "checked" : ""}>
+        <small>Wat er nog lag is op: ${esc(it.vorige.tekst)}</small></label>` : ""}
     </li>`).join("")}</ul>
     ${zonder.length ? `<p class="hint">Gaat ook van de lijst: ${esc(zonder.map((r) => r.naam).join(", "))}.</p>` : ""}
     <p class="fout" hidden></p>
@@ -381,7 +485,7 @@ function afrekenen(data, gekocht, klaar) {
     if (!li) return;
     const it = items[li.dataset.i];
     if (ev.target.closest("[data-regel]")) {
-      li.querySelector(".ar-regels").insertAdjacentHTML("beforeend", regelHtml(it, { waarde: it.opties[0].waarde, hoeveelheid: "" }));
+      li.querySelector(".ar-regels").insertAdjacentHTML("beforeend", regelHtml(it.opties, { waarde: it.opties[0].waarde, hoeveelheid: "" }));
     } else if (ev.target.closest("[data-regelweg]") && li.querySelectorAll(".ar-regel").length > 1) {
       ev.target.closest(".ar-regel").remove();
     }
@@ -399,29 +503,39 @@ function afrekenen(data, gekocht, klaar) {
     for (const li of form.querySelectorAll("li[data-i]")) {
       if (!li.querySelector("[data-mee]").checked) continue;
       const it = items[li.dataset.i];
-      const regels = [];
-      for (const el of li.querySelectorAll(".ar-regel")) {
-        const t = el.querySelector("input").value.trim();
-        const h = t === "" ? null : Number(t.replace(",", "."));
-        if (h != null && !(h > 0)) {
-          foutEl.textContent = `${it.r.naam}: vul een hoeveelheid groter dan 0 in, of laat het leeg.`;
-          foutEl.hidden = false;
-          return;
-        }
-        regels.push({ optie: it.opties.find((o) => o.waarde === el.querySelector("select").value), hoeveelheid: h });
+      const regels = leesRegels(li, it.opties, it.r.naam);
+      if (typeof regels === "string") {
+        foutEl.textContent = regels;
+        foutEl.hidden = false;
+        return;
       }
-      mee.push({ r: it.r, plek: li.querySelector("[data-plek]").value, regels });
+      mee.push({ r: it.r, plek: li.querySelector("[data-plek]").value, regels, vorigeOp: !!li.querySelector("[data-vorige]")?.checked });
     }
     knop.disabled = true;
     try {
       let d = data;
       const voorVoorraad = d.voorraad.ingredienten.map((p) => ({ ...p }));
-      const voorLijst = { extra: d.boodschappen.extra.map((x) => ({ ...x })), afgevinkt: [...d.boodschappen.afgevinkt] };
+      const voorLijst = { extra: d.boodschappen.extra.map((x) => ({ ...x })), afgevinkt: [...d.boodschappen.afgevinkt],
+        mandje: d.boodschappen.mandje ? JSON.parse(JSON.stringify(d.boodschappen.mandje)) : null };
+      // Wat er van vorige keer nog lag en op is (alleen bij wat je ook tussendoor eet).
+      const opSoorten = new Set(mee.filter((x) => x.vorigeOp).map((x) => soortVan(data, x.r.slug)));
       d = await wijzig("voorraad", (doc) => {
+        doc.ingredienten = doc.ingredienten.filter((p) => !opSoorten.has(soortVan(data, p.ingredient)));
         for (const x of mee) {
           for (const { optie, hoeveelheid } of x.regels) {
             inVoorraad(doc.ingredienten, optie.slug, hoeveelheid == null ? [] : [{ hoeveelheid, eenheid: optie.eenheid }], d, vandaag(), x.plek);
           }
+        }
+      });
+      // In het logboek: wat je kocht (daaruit leert de app hoe lang iets meegaat) en wat op was.
+      const logIds = new Set();
+      d = await wijzig("logboek", (doc) => {
+        logIds.clear();
+        for (const id of ingekochtLoggen(doc, data, mee.flatMap((x) => x.regels.map((y) => y.optie.slug)))) logIds.add(id);
+        for (const s of opSoorten) {
+          const id = nieuwId();
+          logIds.add(id);
+          (doc.opgemaakt ||= []).push({ id, datum: vandaag(), ingredient: s });
         }
       });
       // Van de lijst: wat gekocht is, en de extra's zonder ingrediënt. Afvinken begint opnieuw.
@@ -429,12 +543,21 @@ function afrekenen(data, gekocht, klaar) {
       d = await wijzig("boodschappen", (doc) => {
         doc.extra = doc.extra.filter((x) => !weg.has(sleutelExtra(x.id)));
         doc.afgevinkt = [];
+        delete doc.mandje;
         delete doc.gekocht;
       });
       dlg.close();
       melding(`${mee.length} ${mee.length === 1 ? "ding" : "dingen"} in de voorraad gezet`, async () => {
+        await wijzig("logboek", (doc) => {
+          doc.ingekocht = (doc.ingekocht || []).filter((x) => !logIds.has(x.id));
+          doc.opgemaakt = (doc.opgemaakt || []).filter((x) => !logIds.has(x.id));
+        });
         await wijzig("voorraad", (doc) => { doc.ingredienten = voorVoorraad; });
-        await wijzig("boodschappen", (doc) => { doc.extra = voorLijst.extra; doc.afgevinkt = voorLijst.afgevinkt; });
+        await wijzig("boodschappen", (doc) => {
+          doc.extra = voorLijst.extra;
+          doc.afgevinkt = voorLijst.afgevinkt;
+          if (voorLijst.mandje) doc.mandje = voorLijst.mandje;
+        });
       });
       klaar(d);
     } catch (err) {
