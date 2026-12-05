@@ -65,7 +65,8 @@ export function inplannen(data, recept, herteken, extra = {}) {
 // {html: met iconen, tekst: hetzelfde in woorden (title en het venster), let_op}.
 function tegelMeta(g, data, gerechten) {
   const r = data.recepten[g.recept];
-  const keuze = !g.uit && r.keuzes?.opties?.find((o) => o.id === kiesKeuze(r, data, g.keuze))?.naam;
+  // Wat je kiest bij "vrij kiezen" (boterhammen) zeg je pas bij het eten: dan geen naam vooraf.
+  const keuze = !g.uit && !r.keuzes?.vrij_kiezen && r.keuzes?.opties?.find((o) => o.id === kiesKeuze(r, data, g.keuze))?.naam;
   const html = [], tekst = [];
   const zet = (ik, kort, lang) => { html.push(`${ik ? ikoon(ik) : ""}${esc(kort)}`); tekst.push(lang); };
   let let_op = "";
@@ -125,7 +126,7 @@ const eldersTegel = (g) => `<div class="wr-gerecht elders" data-elders="${esc(g.
 function gerechtDialoog(g, data, kiesDagen, herteken, { voorstel = false } = {}) {
   const r = data.recepten[g.recept];
   const gerechten = data.menu.gerechten;
-  const opties = r.keuzes?.opties || [];
+  const opties = r.keuzes?.vrij_kiezen ? [] : r.keuzes?.opties || []; // vrij kiezen: pas bij het eten
   const uitVoorraad = g.uit === "voorraad";
   const zk = !uitVoorraad && !g.van && zonderKoken(r, data); // boterhammen: geen koken, geen resten
   const kook = !uitVoorraad && !g.van && !zk;
@@ -329,7 +330,7 @@ function klaarMet(g, data, herteken) {
   // Boterhammen e.d.: meteen gegeten, met "Ongedaan maken".
   if (g.uit !== "voorraad" && !g.van && zonderKoken(r, data)) {
     return gegeten(data, { recept: r, porties: g.porties, keuze: g.keuze, datum, menuId: g.id })
-      .then(({ data: d, terug }) => { melding(`${r.titel}: gegeten`, terug); herteken(d); }, fout);
+      .then((x) => { if (x) { melding(`${r.titel}: gegeten`, x.terug); herteken(x.data); } }, fout);
   }
   if (g.uit !== "voorraad") {
     return gekookt({ data, recept: r, porties: g.porties, keuze: kiesKeuze(r, data, g.keuze), menuId: g.id, datum, klaar: herteken });

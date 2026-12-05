@@ -1,7 +1,7 @@
 // Logboek: wat je at (voeding per dag t.o.v. je doel), wat je kookte, en per ingrediënt wat je
 // gebruikte, opmaakte en weggooide.
 import { wijzig } from "../store.js";
-import { benodigd, kiesKeuze, kookbeurtOpMenu, rond, teruggeven, toonHoeveelheid, voedingPerDag, zonderKoken } from "../planning.js";
+import { benodigd, keuzeNamen, kiesKeuze, kookbeurtOpMenu, rond, teruggeven, toonHoeveelheid, voedingPerDag, zonderKoken } from "../planning.js";
 import { datumNl, esc, melding, nl, plusDagen, vandaag } from "../util.js";
 import { gegeten, gekookt } from "./gekookt.js";
 import { ikoon } from "../iconen.js";
@@ -126,7 +126,9 @@ export function logboek(main, data) {
           const v = Object.entries(m.verdeling || {}).filter(([, n]) => n > 0);
           wat = `${porties(m.porties, r)}${v.length ? `: ${v.map(([k, n]) => `${n} ${VERDELING_TEKST[k]}`).join(", ")}` : ""}`;
         } else {
-          wat = [m.porties && porties(m.porties, r), m.door === "ander" && "door iemand anders", m.uit && `uit de ${m.uit}`]
+          // Boterhammen ("vrij kiezen"): wat erop zat.
+          const erop = r?.keuzes?.vrij_kiezen && Array.isArray(m.keuze) && (keuzeNamen(r, m.keuze).toLowerCase() || "niets erop");
+          wat = [erop, m.porties && porties(m.porties, r), m.door === "ander" && "door iemand anders", m.uit && `uit de ${m.uit}`]
             .filter(Boolean).join(" ");
         }
         return `<li data-log="${esc(m.id)}" data-soort="${m.soort}"><time>${esc(datumNl(m.datum))}</time>
@@ -186,7 +188,7 @@ export function logboek(main, data) {
     if (zonderKoken(r, data)) {
       const plan = g?.dag && g.dag <= vandaag() ? g : null;
       return gegeten(data, { recept: r, porties: plan?.porties || r.porties || 1, keuze: plan?.keuze, menuId: plan?.id })
-        .then(({ data: d, terug }) => { melding(`${r.titel}: gegeten`, terug); herteken(d); }, fout);
+        .then((x) => { if (x) { melding(`${r.titel}: gegeten`, x.terug); herteken(x.data); } }, fout);
     }
     gekookt({ data, recept: r, porties: g?.porties || r.porties || 1, keuze: kiesKeuze(r, data, g?.keuze),
       menuId: g?.id, klaar: herteken });
@@ -197,8 +199,30 @@ export function logboek(main, data) {
     const m = log.find((x) => x.id === id);
     const titel = data.recepten[m.recept]?.titel || m.recept;
     if (li.dataset.soort === "gegeten") {
-      if (!confirm(`${titel} (${datumNl(m.datum)}) uit het logboek halen?`)) return;
-      return wijzig("logboek", (doc) => { doc.maaltijden = doc.maaltijden.filter((x) => x.id !== id); }).then(herteken, fout);
+      // Zonder koken (boterhammen): wat het uit de voorraad haalde komt terug (teruggeven).
+      const terugNaam = [...new Set((m.afgeboekt || []).map((a) => (data.ingredienten[a.ingredient]?.naam || a.ingredient).toLowerCase()))];
+      if (!confirm(`${titel} (${datumNl(m.datum)}) uit het logboek halen?`
+        + (terugNaam.length ? `
+Terug in de voorraad: ${terugNaam.slice(0, 6).join(", ")}${terugNaam.length > 6 ? ` (+${terugNaam.length - 6})` : ""}.` : ""))) return;
+      if (!m.afgeboekt && !m.onderdelen) {
+        return wijzig("logboek", (doc) => { doc.maaltijden = doc.maaltijden.filter((x) => x.id !== id); }).then(herteken, fout);
+      }
+      try {
+        const voorLog = data.logboek.maaltijden.filter((x) => x.id === id);
+        let voorVoorraad = null;
+        await wijzig("logboek", (doc) => { doc.maaltijden = doc.maaltijden.filter((x) => x.id !== id); });
+        const d = await wijzig("voorraad", (doc) => {
+          voorVoorraad = JSON.parse(JSON.stringify(doc));
+          teruggeven(doc, data, m, m.datum);
+        });
+        melding("Uit het logboek gehaald, terug in de voorraad", async () => {
+          await wijzig("logboek", (doc) => { doc.maaltijden.push(...voorLog); });
+          await wijzig("voorraad", (doc) => { doc.ingredienten = voorVoorraad.ingredienten; doc.porties = voorVoorraad.porties; });
+        });
+        return herteken(d);
+      } catch (err) {
+        return fout(err);
+      }
     }
     // Koken weghalen = alsof het niet gebeurd is: ook wat je toen at en de porties die er nog van
     // bewaard liggen, en wat het uit de voorraad haalde komt terug (teruggeven).

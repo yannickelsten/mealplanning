@@ -1,7 +1,9 @@
 import { wijzig } from "../store.js";
-import { afvinken, kiesKeuze, kookInVoorraad, kookVerdeling, momentVan, portiesNemen, restenNaKoken, toonPartijen,
-  verbruik, zonderKoken } from "../planning.js";
+import { afvinken, kiesKeuze, kookInVoorraad, kookVerdeling, momentVan, optieInHuis, portiesNemen, restenNaKoken,
+  toonPartijen, verbruik, zonderKoken } from "../planning.js";
+import { groepVan } from "../voeding.js";
 import { breuk, esc, melding, nieuwId, vandaag } from "../util.js";
+import { ikoon } from "../iconen.js";
 
 // Wat er met de porties kan gebeuren. Basisrecepten (porties null: hoemoes, crispy tofu…)
 // hebben geen porties, die verdeel je per keer dat je ze gemaakt hebt.
@@ -28,7 +30,8 @@ function beginVerdeling(n, basis, plan) {
 // Het koken opslaan: voorraad (afboeken, porties bewaren), logboek en menu (afvinken, resten).
 // kookbeurten: [{recept, porties, keuze?, datum, verdeling, metOnderdelen?, alleen?, menuId?, afvinken?}];
 // eten: [{recept, porties, datum, menuId?, keuze?, vrij?}] = bewaarde porties die je opat (na het koken,
-// op volgorde); `vrij` = zonder koken (boterhammen): alleen in het logboek, de voorraad blijft zoals hij is.
+// op volgorde); `vrij` = zonder koken (boterhammen): wat je at (brood, wat erop zat) gaat uit de
+// voorraad, en staat bij de eerste logboekregel (`afgeboekt`/`onderdelen`), om terug te geven.
 // Eén keer schrijven per bestand. Geeft {data, terug}: `terug` draait alles weer terug (Ongedaan maken).
 async function vastleggen(data, kookbeurten, eten = []) {
   let voorVoorraad = null;
@@ -38,13 +41,11 @@ async function vastleggen(data, kookbeurten, eten = []) {
   const menuIds = new Set();
   const opMenu = kookbeurten.some((k) => k.menuId) || eten.some((e) => e.menuId);
   const regels = { gekookt: [], maaltijden: [] };
-  // Zonder koken: één portie voor jou, de rest voor wie meeat.
-  const vrijeRegels = eten.filter((e) => e.vrij).flatMap((e) => [["ik", Math.min(1, e.porties)], ["ander", e.porties - Math.min(1, e.porties)]]
-    .filter(([, n]) => n > 0).map(([door, n]) => ({ id: nieuwId(), datum: e.datum, recept: e.recept, porties: n, door, ...(e.keuze ? { keuze: e.keuze } : {}) })));
+  const vrijeEten = eten.filter((e) => e.vrij);
   const uitVoorraad = eten.filter((e) => !e.vrij);
 
   let d = data;
-  if (kookbeurten.length || uitVoorraad.length) d = await wijzig("voorraad", (doc) => {
+  if (kookbeurten.length || eten.length) d = await wijzig("voorraad", (doc) => {
     voorVoorraad = JSON.parse(JSON.stringify(doc));
     regels.gekookt = [];
     regels.maaltijden = [];
@@ -77,8 +78,14 @@ async function vastleggen(data, kookbeurten, eten = []) {
         }
       }
     }
+    // Zonder koken: wat je at uit de voorraad; één portie voor jou, de rest voor wie meeat.
+    for (const e of vrijeEten) {
+      const weg = kookInVoorraad(doc, data, { recept: data.recepten[e.recept], porties: e.porties, keuze: e.keuze, datum: e.datum, verdeling: {} });
+      const terug = { ...(weg.afgeboekt.length ? { afgeboekt: weg.afgeboekt } : {}), ...(weg.onderdelen.length ? { onderdelen: weg.onderdelen } : {}) };
+      [["ik", Math.min(1, e.porties)], ["ander", e.porties - Math.min(1, e.porties)]].filter(([, n]) => n > 0).forEach(([door, n], i) =>
+        regels.maaltijden.push({ id: nieuwId(), datum: e.datum, recept: e.recept, porties: n, door, ...(e.keuze ? { keuze: e.keuze } : {}), ...(i ? {} : terug) }));
+    }
   });
-  regels.maaltijden.push(...vrijeRegels);
   for (const r of [...regels.gekookt, ...regels.maaltijden]) logIds.add(r.id);
   d = await wijzig("logboek", (doc) => {
     doc.gekookt.push(...regels.gekookt);
@@ -136,14 +143,73 @@ export async function alsGepland(data, gerechten) {
   // (boterhammen): alleen in het logboek.
   const eten = lijst.filter((g) => g.uit === "voorraad" || kookIds.has(g.van) || vrij(g))
     .map((g) => ({ recept: g.recept, porties: g.porties, datum: g.dag, menuId: g.id,
-      ...(vrij(g) ? { vrij: true, keuze: kiesKeuze(data.recepten[g.recept], data, g.keuze) } : {}) }));
+      ...(vrij(g) ? { vrij: true, keuze: vinkjes(data.recepten[g.recept], data, g.keuze) } : {}) }));
   return { ...(await vastleggen(data, kookbeurten, eten)), aantal: kookbeurten.length + eten.length };
 }
 
-// Iets zonder koken (boterhammen) gegeten: één tik, geen venster. In het logboek met het beleg dat
-// past bij wat in huis is (kiesKeuze), en op het menu afgevinkt. Geeft {data, terug}.
-export function gegeten(data, { recept, porties = 1, keuze = null, datum = vandaag(), menuId = null }) {
-  return vastleggen(data, [], [{ recept: recept.id, porties, datum, menuId, vrij: true, keuze: kiesKeuze(recept, data, keuze) }]);
+// Iets zonder koken (boterhammen) gegeten. Met "vrij kiezen" eerst het venstertje "Wat had je
+// erop?"; anders meteen, met de keuze die past bij wat in huis is (kiesKeuze). In het logboek, wat
+// je at uit de voorraad, en op het menu afgevinkt. Geeft {data, terug}, of null als je annuleert.
+export async function gegeten(data, { recept, porties = 1, keuze = null, datum = vandaag(), menuId = null }) {
+  let k = kiesKeuze(recept, data, keuze);
+  if (recept.keuzes?.vrij_kiezen) {
+    k = await watErop(recept, data, vinkjes(recept, data, keuze));
+    if (!k) return null;
+  }
+  return vastleggen(data, [], [{ recept: recept.id, porties, datum, menuId, vrij: true, keuze: k }]);
+}
+
+// Wat bij "vrij kiezen" vanzelf aangevinkt is: wat je al opgaf, anders de gok (kiesKeuze), maar
+// alleen wat echt in huis is (de gok noemt ook wat je zou kopen als er niets is).
+function vinkjes(r, data, keuze) {
+  const k = kiesKeuze(r, data, keuze);
+  if (!r.keuzes?.vrij_kiezen || keuze != null) return k;
+  return k.filter((id) => optieInHuis(r.keuzes.opties.find((o) => o.id === id), data).inHuis);
+}
+
+// "Wat had je erop?": per groep (beleg, groente) een knopje per ding. Wat in huis is (en wat al
+// aangevinkt is) staat er; "Iets anders…" laat de rest zien. Geeft de aangevinkte optie-ids (in de
+// volgorde van het recept; leeg = alleen brood), of null bij Annuleren.
+function watErop(recept, data, aan) {
+  const opties = recept.keuzes.opties;
+  const zicht = new Set(opties.filter((o) => aan.includes(o.id) || optieInHuis(o, data).inHuis).map((o) => o.id));
+  const chip = (o) => `<button type="button" class="chip${aan.includes(o.id) ? " aan" : ""}" data-optie="${esc(o.id)}"
+    aria-pressed="${aan.includes(o.id)}"${zicht.has(o.id) ? "" : " hidden"}>${esc(o.naam)}</button>`;
+  const groepen = [...new Set(opties.map(groepVan))];
+  return new Promise((klaar) => {
+    let uit = null;
+    const dlg = document.createElement("dialog");
+    dlg.className = "dialoog";
+    dlg.innerHTML = `<form novalidate>
+      <h2 class="dl-kop">Wat had je erop?</h2>
+      <p class="dl-titel">${esc(recept.titel)} <small>· tik aan wat je had</small></p>
+      ${groepen.map((gr) => { const hier = opties.filter((o) => groepVan(o) === gr); return `<div class="erop">
+        <span class="dl-sub">${esc(gr || recept.keuzes.titel || "Keuze")}</span>
+        <div class="chipgroep">${hier.map(chip).join("")}${hier.some((o) => zicht.has(o.id)) ? "" : `<small class="hint" data-niets>niets in huis</small>`}</div>
+      </div>`; }).join("")}
+      ${zicht.size < opties.length ? `<div><button type="button" class="chip leeg" data-meer>Iets anders…</button></div>` : ""}
+      <div class="knoppen"><button class="knop primair" type="submit">${ikoon("check")}Gegeten</button>
+        <button class="knop" type="button" data-annuleer>Annuleren</button></div>
+    </form>`;
+    document.body.append(dlg);
+    dlg.querySelectorAll("[data-optie]").forEach((b) => b.addEventListener("click", () => {
+      b.classList.toggle("aan");
+      b.setAttribute("aria-pressed", b.classList.contains("aan"));
+    }));
+    dlg.querySelector("[data-meer]")?.addEventListener("click", (e) => {
+      dlg.querySelectorAll("[data-optie][hidden], [data-niets]").forEach((x) => { if (x.dataset.niets != null) x.remove(); else x.hidden = false; });
+      e.currentTarget.parentElement.remove();
+    });
+    dlg.querySelector("[data-annuleer]").addEventListener("click", () => dlg.close());
+    dlg.querySelector("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      uit = [...dlg.querySelectorAll("[data-optie].aan")].map((b) => b.dataset.optie);
+      dlg.close();
+    });
+    dlg.addEventListener("close", () => { dlg.remove(); klaar(uit); });
+    dlg.showModal();
+    dlg.querySelector("[type=submit]").focus();
+  });
 }
 
 // Venster "Gekookt": zet het koken en wie wat gegeten heeft in het logboek, haalt de gebruikte

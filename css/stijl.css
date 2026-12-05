@@ -520,6 +520,13 @@ h3.plekkop { font-size: 1.2rem; }
 .keuze > .label { padding: 0 24px; }
 .keuze .tabs { padding-top: 6px; }
 .keuze-inhoud { padding: 8px 24px 4px; }
+/* "vrij kiezen" (beleg en groente): alles wat erop kan; wat niet in huis is lichter */
+.vrij-groep { margin: 2px 0 6px; }
+.vrij-groep b { font-weight: 500; margin-right: 4px; }
+.tag.uit { background: none; border: 1px dashed var(--lijn); color: var(--zacht); }
+/* "Wat had je erop?" */
+.erop { display: grid; gap: 6px; }
+.erop .dl-sub { font-size: .85rem; }
 .keuken { margin: 0 0 4px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--zacht); }
 
 .bereiding {

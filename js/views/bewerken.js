@@ -93,18 +93,24 @@ export function bewerken(main, data, id) {
 
         <fieldset><legend>Keuzes (bv. specerijenmix)</legend>
           ${r.keuzes ? `<label class="veld"><span>Naam van de keuze</span><input name="keuzetitel" value="${esc(r.keuzes.titel || "")}"></label>
-            <label class="vink"><input type="checkbox" name="naar_voorraad" ${r.keuzes.naar_voorraad ? "checked" : ""}> kies vanzelf wat bij de voorraad
-              past (bv. beleg): eerst wat gauw op moet, dan wat het minst te kopen is. Je kunt per keer nog iets anders kiezen.</label>
+            <label class="vink"><input type="checkbox" name="vrij_kiezen" ${r.keuzes.vrij_kiezen ? "checked" : ""}> vrij kiezen bij het eten
+              (bv. beleg en groente): elke optie is één ding met een groep, en bij ✓ Gegeten tik je aan wat erop zat. Twee uit
+              één groep delen de hoeveelheid. Alleen voor maaltijden zonder koken.</label>
+            <label class="vink" data-naar-voorraad ${r.keuzes.vrij_kiezen ? "hidden" : ""}><input type="checkbox" name="naar_voorraad" ${r.keuzes.naar_voorraad ? "checked" : ""}> kies vanzelf wat bij de voorraad
+              past: eerst wat gauw op moet, dan wat het minst te kopen is. Je kunt per keer nog iets anders kiezen.</label>
             ${(r.keuzes.opties || []).map((o, i) => `<div class="stap optie" data-i="${i}" data-id="${esc(o.id || "")}">
               <div class="stapkop"><b>Optie ${i + 1}</b>
                 <span class="r-knoppen"><button type="button" class="mini" data-actie="optie-weg" aria-label="Optie weghalen">×</button></span></div>
               <div class="vier">
                 <label class="veld"><span>Naam</span><input class="o-naam" value="${esc(o.naam || "")}"></label>
                 <label class="veld"><span>Keuken</span><input class="o-keuken" value="${esc(o.keuken || "")}" placeholder="bv. Italiaans"></label>
+                <label class="veld" data-groepveld ${r.keuzes.vrij_kiezen ? "" : "hidden"}><span>Groep</span><input class="o-groep" list="b-groepen" value="${esc(o.groep || "")}" placeholder="bv. Beleg"></label>
               </div>
               ${regelsHtml(o.ingredienten || [])}
             </div>`).join("")}
-            <button type="button" class="knop" data-actie="optie+">+ optie</button>`
+            <button type="button" class="knop" data-actie="optie+">+ optie</button>
+            <datalist id="b-groepen">${[...new Set(["Beleg", "Groente", ...(r.keuzes.opties || []).map((o) => o.groep).filter(Boolean)])]
+              .map((g) => `<option value="${esc(g)}">`).join("")}</datalist>`
             : `<p class="hint">Geen keuzes. Handig als je één onderdeel op verschillende manieren maakt.</p>
                <button type="button" class="knop" data-actie="keuzes+">+ keuzes toevoegen</button>`}
         </fieldset>
@@ -128,6 +134,11 @@ export function bewerken(main, data, id) {
         ...Object.values(data.recepten).filter((x) => x.id !== id).map(receptLabel)]
         .sort((a, b) => a.localeCompare(b, "nl")).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>`;
     koppelGebeurtenissen();
+    // "Vrij kiezen": dan per optie een groep, en "kies vanzelf" is vanzelfsprekend.
+    main.querySelector("[name=vrij_kiezen]")?.addEventListener("change", (e) => {
+      main.querySelectorAll("[data-groepveld]").forEach((x) => { x.hidden = !e.target.checked; });
+      main.querySelector("[data-naar-voorraad]").hidden = e.target.checked;
+    });
     voorproef();
   }
 
@@ -183,11 +194,13 @@ export function bewerken(main, data, id) {
       const opties = [...form.querySelectorAll(".optie")].map((o, i) => {
         const naam = o.querySelector(".o-naam").value.trim();
         const keuken = o.querySelector(".o-keuken").value.trim();
+        const groep = form.vrij_kiezen.checked ? o.querySelector(".o-groep").value.trim() : "";
         if (streng && !naam) fouten.push(`Optie ${i + 1}: geef de optie een naam.`);
-        return { id: o.dataset.id || slugVan(naam) || `optie-${i + 1}`, naam, ...(keuken ? { keuken } : {}),
+        return { id: o.dataset.id || slugVan(naam) || `optie-${i + 1}`, naam, ...(keuken ? { keuken } : {}), ...(groep ? { groep } : {}),
           ingredienten: leesRegels(o, `Optie ${naam || i + 1}`) };
       });
-      r.keuzes = { titel: form.keuzetitel.value.trim() || "Keuze", ...(form.naar_voorraad.checked ? { naar_voorraad: true } : {}), opties };
+      r.keuzes = { titel: form.keuzetitel.value.trim() || "Keuze",
+        ...(form.vrij_kiezen.checked ? { vrij_kiezen: true } : form.naar_voorraad.checked ? { naar_voorraad: true } : {}), opties };
     }
     r.notities = form.notities.value.split("\n").map((n) => n.trim()).filter(Boolean);
     if (streng) {

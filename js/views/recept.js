@@ -1,15 +1,30 @@
-import { afgeleideTags, rekenIng, voeding } from "../voeding.js";
+import { afgeleideTags, groepVan, rekenIng, voeding } from "../voeding.js";
 import { dagenTot, datumNl, esc, euro, geleden, hoeveelheid, melding, nl, vandaag, weekdag } from "../util.js";
-import { MOMENT_NAAM, dekking, kiesKeuze, kookbeurtOpMenu, momentVan, zelfGegeten, zonderKoken } from "../planning.js";
+import { MOMENT_NAAM, dekking, keuzeNamen, kiesKeuze, kookbeurtOpMenu, momentVan, optieInHuis, zelfGegeten, zonderKoken } from "../planning.js";
 import { gegeten, gekookt } from "./gekookt.js";
 import { inplannen } from "./menu.js";
 import { ikoon } from "../iconen.js";
 
 // Gekozen porties en keuze per recept, zolang de pagina open is (ook gebruikt door de kookstand).
-// Keuzes "naar voorraad" (beleg): leeg tot je zelf kiest; dan volgt het wat in huis is.
+// Keuzes "naar voorraad": leeg tot je zelf kiest; dan volgt het wat in huis is. "Vrij kiezen"
+// (beleg en groente): altijd leeg, wat erop zat zeg je bij het eten.
 const staat = {};
 export const receptStaat = (id, r) =>
-  (staat[id] ||= { porties: r.porties || 1, keuze: r.keuzes?.naar_voorraad ? null : r.keuzes?.opties?.[0]?.id });
+  (staat[id] ||= { porties: r.porties || 1, keuze: r.keuzes?.naar_voorraad || r.keuzes?.vrij_kiezen ? null : r.keuzes?.opties?.[0]?.id });
+
+// "Vrij kiezen" (boterhammen): alles wat erop kan, per groep; wat niet in huis is lichter. De
+// cijfers erboven rekenen met wat de app verwacht dat je neemt (kiesKeuze).
+function vrijKiezenHtml(r, data, keuze) {
+  const opties = r.keuzes.opties;
+  return `<div class="keuze"><span class="label">${esc(r.keuzes.titel || "Keuze")}
+      <small title="Bij ✓ Gegeten tik je aan wat erop zat">kies je bij het eten</small></span>
+    <div class="keuze-inhoud">
+      ${[...new Set(opties.map(groepVan))].map((gr) => `<p class="vrij-groep">${gr ? `<b>${esc(gr)}</b> ` : ""}${opties.filter((o) => groepVan(o) === gr)
+        .map((o) => { const thuis = optieInHuis(o, data).inHuis; return `<span class="tag${thuis ? "" : " uit"}" title="${esc(
+          [(o.ingredienten || []).map((x) => hoeveelheid(x, 1) + (x.eenheid === "stuk" ? " stuk" : "")).filter(Boolean).join(" + "), thuis ? "in huis" : "niet in huis"].filter(Boolean).join(" · "))}">${esc(o.naam)}</span>`; }).join("")}</p>`).join("")}
+      <p class="hint">Gerekend met ${esc(keuzeNamen(r, keuze).toLowerCase() || "alleen brood")}. Neem je twee dingen uit één groep, dan telt van elk de helft.</p>
+    </div></div>`;
+}
 
 // Recent toegevoegd of aangepast (bv. door Claude)? "nieuw", "aangepast" of null.
 // De eerste grote import uit Canva (14-15 nov 2026) telt niet als nieuw.
@@ -114,7 +129,7 @@ export function recept(main, data, id) {
         </div>
       </section>
       ${t.onvolledig.size ? `<p class="waarschuwing">Voedingswaarde onvolledig: geen gegevens voor ${esc([...t.onvolledig].join(", "))}.</p>` : ""}
-      ${opties.length ? `<div class="keuze"><span class="label">${esc(r.keuzes.titel || "Keuze")}${r.keuzes.naar_voorraad && !s.keuze
+      ${r.keuzes?.vrij_kiezen ? vrijKiezenHtml(r, data, keuze) : opties.length ? `<div class="keuze"><span class="label">${esc(r.keuzes.titel || "Keuze")}${r.keuzes.naar_voorraad && !s.keuze
           ? ` <small title="Kiest vanzelf wat bij je voorraad past; tik een andere om die te bekijken">past bij wat in huis is</small>` : ""}</span>
         <nav class="tabs">${opties.map((o) => `<button class="tab${o.id === keuze ? " aan" : ""}" data-keuze="${esc(o.id)}">${esc(o.naam)}</button>`).join("")}</nav>
         ${optie ? `<div class="keuze-inhoud">${optie.keuken ? `<p class="keuken">${esc(optie.keuken)}</p>` : ""}
@@ -162,7 +177,7 @@ export function recept(main, data, id) {
     // Zonder koken: vandaag gegeten; stond het voor vandaag (of eerder) op het menu, dan gaat het daar af.
     const plan = kookbeurt?.dag && kookbeurt.dag <= vandaag() ? kookbeurt : null;
     gegeten(data, { recept: r, porties: s.porties, keuze: s.keuze || plan?.keuze, menuId: plan?.id })
-      .then(({ data: d, terug }) => { melding(`${r.titel}: gegeten`, terug); recept(main, d, id); }, (err) => melding(err.message));
+      .then((x) => { if (x) { melding(`${r.titel}: gegeten`, x.terug); recept(main, x.data, id); } }, (err) => melding(err.message));
   });
 
   main.querySelectorAll(".stapper").forEach((b) => b.addEventListener("click", () => {

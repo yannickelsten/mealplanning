@@ -5,7 +5,7 @@
 // verpakking. {id, ingredient, plek, hoeveelheid?, eenheid?, gekocht?, geopend?, tht?}.
 // Zonder hoeveelheid betekent "in huis, genoeg" (zout, kruiden…).
 
-import { afgeleideTags, gram, regels, rekenIng, voeding } from "./voeding.js";
+import { afgeleideTags, gekozenOpties, gram, groepVan, regels, rekenIng, voeding } from "./voeding.js";
 import { breuk, dagenTot, datumNl, geleden, hoeveelheid, houdbaar, nieuwId, nl, plusDagen, vandaag } from "./util.js";
 
 export const PLEKKEN = [["koelkast", "Koelkast"], ["vriezer", "Vriezer"], ["kast", "Voorraadkast"]];
@@ -70,16 +70,24 @@ export const tussendoor = (data, slug) => !!data.ingredienten[soortVan(data, slu
 export function opTegen(p, data) {
   if (p.tht) return p.tht;
   const ing = ingVan(data, p.ingredient);
-  if (!ing) return null;
-  const b = bewaren(ing, data);
   const vanaf = p.geopend || p.gekocht;
-  let d = null;
-  if (vanaf) {
-    const dagen = p.plek === "vriezer" && b.plek !== "vriezer" ? data.bewaren.vriezer_dagen
-      : p.geopend ? b.open : b.dagen;
-    d = plusDagen(vanaf, dagen);
-  }
-  return d;
+  return ing && vanaf ? plusDagen(vanaf, adviesDagen(p, ing, data)) : null;
+}
+
+// Hoeveel dagen het bewaaradvies een partij geeft: in de vriezer (als het daar normaal niet hoort)
+// vriezer_dagen, open de dagen na openen, anders de dagen dicht.
+function adviesDagen(p, ing, data) {
+  const b = bewaren(ing, data);
+  return p.plek === "vriezer" && b.plek !== "vriezer" ? data.bewaren.vriezer_dagen : p.geopend ? b.open : b.dagen;
+}
+
+// "Nog goed" (bij iets dat gauw op moet): de nieuwe tht, vanaf vandaag de helft van het
+// bewaaradvies dat voor de partij geldt, en minstens zo lang dat het even uit "Gauw op" is.
+// Niet voor rauw vlees en vis (`vlees`): daar geldt de datum op de verpakking. Of null.
+export function nogGoedTot(p, data) {
+  const ing = ingVan(data, p.ingredient);
+  if (!ing || ing.vlees) return null;
+  return plusDagen(vandaag(), Math.max(GAUW + 1, Math.ceil(adviesDagen(p, ing, data) / 2)));
 }
 
 // Een partij gaat open (past p aan): de tht van de dichte verpakking geldt dan niet meer, tenzij
@@ -117,8 +125,9 @@ export function bewaardeOnderdelen(data) {
 // Levert [regel, factor]: de hoeveelheid in de regel × factor is wat er nodig is.
 // Zelfde omrekening van deelrecepten als voeding() in voeding.js.
 // Met `onderdelen` (zie bewaardeOnderdelen) wordt een deelrecept dat al gemaakt in de
-// koelkast/vriezer staat daaruit genomen in plaats van opnieuw gekookt.
-export function* bladRegels(recept, data, keuze, factor = 1, stapel = [], onderdelen = null) {
+// koelkast/vriezer staat daaruit genomen in plaats van opnieuw gekookt. Met `alleenKlaar` (zonder
+// koken: boterhammen) alleen dat: wat niet klaarstaat, wordt niet uit zijn ingrediënten gemaakt.
+export function* bladRegels(recept, data, keuze, factor = 1, stapel = [], onderdelen = null, alleenKlaar = false) {
   for (const regel of regels(recept, keuze)) {
     if (!regel.recept) {
       yield [regel, factor];
@@ -142,7 +151,7 @@ export function* bladRegels(recept, data, keuze, factor = 1, stapel = [], onderd
       onderdelen.gebruikt.push({ recept: sub.id, keer: neem, voor: recept.titel });
       keer -= neem;
     }
-    if (keer > 1e-9) yield* bladRegels(sub, data, regel.keuze, keer, [...stapel, recept.id], onderdelen);
+    if (keer > 1e-9 && !alleenKlaar) yield* bladRegels(sub, data, regel.keuze, keer, [...stapel, recept.id], onderdelen);
   }
 }
 
@@ -224,11 +233,14 @@ export function benodigd(gerechten, data, onderdelen = null) {
     const r = data.recepten[g.recept];
     if (!r) continue;
     const dag = g.dag && g.dag > nu ? g.dag : nu;
-    // Zonder koken (boterhammen): alles hoeft er alleen te zijn (`aanwezig`), zonder hoeveelheid;
-    // een zelfgemaakt onderdeel dat klaarstaat (hoemoes) is dan altijd genoeg.
+    // Zonder koken (boterhammen), vooruit gepland: alles hoeft er alleen te zijn (`aanwezig`),
+    // zonder hoeveelheid; een zelfgemaakt onderdeel dat klaarstaat (hoemoes) is dan altijd genoeg.
+    // Wat je echt at (`gegeten`, om af te boeken) telt wel met hoeveelheden. Een onderdeel dat niet
+    // klaarstaat wordt nooit uit zijn ingrediënten gemaakt.
     const vrij = zonderKoken(r, data);
-    const ond = vrij ? { beschikbaar: new Map(data.voorraad.porties.map((p) => [p.recept, Infinity])), gebruikt: [] } : onderdelen;
-    for (const [regel, f] of bladRegels(r, data, kiesKeuze(r, data, g.keuze), factorVoor(r, g.porties), [], ond)) {
+    const alleenAanwezig = vrij && !g.gegeten;
+    const ond = alleenAanwezig ? { beschikbaar: new Map(data.voorraad.porties.map((p) => [p.recept, Infinity])), gebruikt: [] } : onderdelen;
+    for (const [regel, f] of bladRegels(r, data, kiesKeuze(r, data, g.keuze), factorVoor(r, g.porties), [], ond, vrij)) {
       const k = koopVorm(regel, f, data);
       if (!k) continue;
       const ing = ingVan(data, k.slug);
@@ -236,8 +248,8 @@ export function benodigd(gerechten, data, onderdelen = null) {
       if (!x) m.set(k.slug, (x = { slug: k.slug, ing, nodig: [], zonderHoeveelheid: false, recepten: new Set(), dag }));
       if (dag < x.dag) x.dag = dag;
       x.recepten.add(r.titel);
-      if (vrij) x.aanwezig = true;
-      if (k.q == null || vrij) x.zonderHoeveelheid = true;
+      if (alleenAanwezig) x.aanwezig = true;
+      if (k.q == null || alleenAanwezig) x.zonderHoeveelheid = true;
       else optellen(x.nodig, k.q, ing, data.eenheden);
     }
   }
@@ -569,7 +581,15 @@ export function geschatGebruikt(p, data, dag = vandaag()) {
   if (tussendoor(data, p.ingredient)) {
     const n = gaatMee(data, soortVan(data, p.ingredient));
     const vanaf = p.geteld || p.gekocht;
-    return n && vanaf ? Math.max(0, dagenTot(dag) - dagenTot(vanaf)) / n : null;
+    const ritme = n && vanaf ? Math.max(0, dagenTot(dag) - dagenTot(vanaf)) / n : null;
+    // Met een hoeveelheid, en gekocht in een verpakking (pot, bak, zak): minstens wat er van één
+    // verpakking al uit is (1 − hoeveel nog ÷ verpakking), zodat een bijna lege pot ook "bijna op?"
+    // is voordat de app je koopritme kent. Losse groente heeft geen verpakking: dan alleen het ritme.
+    const ing = p.hoeveelheid != null ? ingVan(data, p.ingredient) : null;
+    const vol = ing && verpakkingVan(ing, data.eenheden)?.[1];
+    const g = vol ? gram(p, ing, data.eenheden) : null;
+    const leeg = g != null ? Math.max(0, 1 - g / vol) : null;
+    return ritme == null ? leeg : leeg == null ? ritme : Math.max(ritme, leeg);
   }
   if (p.hoeveelheid != null) return null;
   const ing = ingVan(data, p.ingredient);
@@ -765,8 +785,9 @@ export function afboeken(partijen, nodig, data, datum = vandaag()) {
       const neemP = (neem / beschikbaar) * p.hoeveelheid; // in de eenheid van de partij
       rest -= neem;
       if (!p.geopend && telbaar(p.eenheid, eenheden)) {
-        // Hele verpakkingen/stuks aanbreken; wat overblijft wordt een open partij.
-        const heel = Math.ceil(neemP - 1e-6);
+        // Hele verpakkingen/stuks aanbreken; wat overblijft wordt een open partij. Niet meer dan
+        // er is: een dichte partij van "¼ pot" heeft maar een kwart pot om aan te breken.
+        const heel = Math.min(Math.ceil(neemP - 1e-6), p.hoeveelheid);
         const over = heel - neemP;
         p.hoeveelheid -= heel;
         if (over > 0.02) {
@@ -777,7 +798,8 @@ export function afboeken(partijen, nodig, data, datum = vandaag()) {
             : { hoeveelheid: rond(over, p.eenheid, eenheden), eenheid: p.eenheid };
           if (open.hoeveelheid > 0) {
             const nieuw = { id: nieuwId(), ingredient: p.ingredient, ...open,
-              plek: p.plek === "vriezer" && b.open_plek === "vriezer" ? "vriezer" : b.open_plek,
+              // Uit de vriezer (brood, een zak groente): de rest gaat terug de vriezer in.
+              plek: p.plek === "vriezer" ? "vriezer" : b.open_plek,
               ...(p.gekocht ? { gekocht: p.gekocht } : {}), ...(p.tht ? { tht: p.tht } : {}) };
             naOpenen(nieuw, b, datum);
             lijst.push(nieuw);
@@ -859,12 +881,12 @@ export function inVoorraad(partijen, slug, gekocht, data, datum = vandaag(), ple
 // Wat een maaltijd uit de voorraad haalt, per ingrediënt dat in huis is:
 // {slug, ing, nodig, voor: partijen nu, na: partijen daarna (null = niet te berekenen)}.
 // Met `metOnderdelen` worden bewaarde deelrecepten (crispy tofu…) eerst gebruikt; welke
-// staat in uit.onderdelen ([{recept, keer, voor}]).
+// staat in uit.onderdelen ([{recept, keer, voor}]). Ook zonder koken (boterhammen): wat je at.
 export function verbruik(recept, porties, keuze, data, metOnderdelen = true) {
   const uit = [];
   const onderdelen = metOnderdelen ? bewaardeOnderdelen(data) : null;
   uit.onderdelen = [];
-  for (const x of benodigd([{ recept: recept.id, porties, keuze }], data, onderdelen).values()) {
+  for (const x of benodigd([{ recept: recept.id, porties, keuze, gegeten: true }], data, onderdelen).values()) {
     const voor = partijenVan(data, x.slug);
     if (!voor.length) continue;
     const metHv = voor.filter((p) => p.hoeveelheid != null);
@@ -1063,9 +1085,14 @@ export function dekking(recept, data, porties = null, keuze = null) {
 // optie. Staat bij de keuzes "naar_voorraad", dan de optie die het best past bij wat in huis is:
 // eerst wat gauw op moet, dan het minst te kopen, dan wat je het langst niet at, dan de volgorde.
 // Zo volgen boodschappenlijst, suggesties en logboek de voorraad, zonder dat je kiest.
+// Bij "vrij kiezen" (boterhammen) is het een lijst optie-ids: wat je opgaf, anders vrijeGok.
 export function kiesKeuze(r, data, gevraagd = null) {
   const opties = r?.keuzes?.opties || [];
   if (!opties.length) return undefined;
+  if (r.keuzes.vrij_kiezen) {
+    const opgegeven = Array.isArray(gevraagd) || opties.some((o) => o.id === gevraagd);
+    return opgegeven ? gekozenOpties(opties, gevraagd).map((o) => o.id) : vrijeGok(r, data);
+  }
   if (gevraagd && opties.some((o) => o.id === gevraagd)) return gevraagd;
   if (!r.keuzes.naar_voorraad) return opties[0].id;
   const laatst = {};
@@ -1083,9 +1110,68 @@ export function kiesKeuze(r, data, gevraagd = null) {
   return beste.id;
 }
 
+// Is een optie van "vrij kiezen" (één ding: pindakaas, komkommer, hoemoes) in huis, en moet het
+// gauw op? Een ingrediënt: er is een partij van (wat je ook tussendoor eet is toch "hooguit"); een
+// zelfgemaakt onderdeel: er staat een portie van klaar. {inHuis, gauw, koop: te koop (geen onderdeel)}
+export function optieInHuis(optie, data) {
+  let inHuis = true, gauw = false, telt = false, koop = true;
+  for (const regel of optie.ingredienten || []) {
+    if (regel.recept) {
+      koop = false;
+      telt = true;
+      const p = data.voorraad.porties.filter((x) => x.recept === regel.recept);
+      if (!p.length) inHuis = false;
+      if (p.some((x) => portieStatus(x).dagen >= BEWAARDAGEN[x.plek] - 1)) gauw = true;
+      continue;
+    }
+    const k = koopVorm(regel, 1, data);
+    if (!k || k.ing?.verwaarloosbaar) continue;
+    telt = true;
+    const partijen = partijenVan(data, k.slug);
+    if (!partijen.length) inHuis = false;
+    if (partijen.some((p) => { const d = opTegen(p, data); return !!d && dagenTot(d) <= GAUW; })) gauw = true;
+  }
+  return { inHuis: telt && inHuis, gauw: telt && inHuis && gauw, koop: telt && koop };
+}
+
+// Wat je bij "vrij kiezen" waarschijnlijk neemt, per groep één: wat in huis is (eerst wat gauw op
+// moet, dan wat je het langst niet had, dan de volgorde). Is er van een groep niets in huis, dan
+// wat je het vaakst nam (zonder zelfgemaakte onderdelen: die koop je niet), zodat het op de
+// boodschappenlijst komt. Geeft optie-ids.
+export function vrijeGok(r, data) {
+  const opties = r.keuzes.opties;
+  const laatst = {}, vaak = {};
+  for (const m of data.logboek.maaltijden) {
+    if (m.recept !== r.id || !Array.isArray(m.keuze)) continue;
+    for (const id of m.keuze) {
+      vaak[id] = (vaak[id] || 0) + 1;
+      if (!(laatst[id] >= m.datum)) laatst[id] = m.datum;
+    }
+  }
+  const uit = [];
+  for (const groep of new Set(opties.map(groepVan))) {
+    const xs = opties.map((o, i) => ({ o, i, st: optieInHuis(o, data) })).filter((x) => groepVan(x.o) === groep);
+    const thuis = xs.filter((x) => x.st.inHuis)
+      .sort((a, b) => b.st.gauw - a.st.gauw || (laatst[a.o.id] || "").localeCompare(laatst[b.o.id] || "") || a.i - b.i);
+    const koop = xs.filter((x) => x.st.koop).sort((a, b) => (vaak[b.o.id] || 0) - (vaak[a.o.id] || 0) || a.i - b.i);
+    const beste = thuis[0] || koop[0];
+    if (beste) uit.push(beste.o.id);
+  }
+  return uit;
+}
+
+// De namen van wat je koos, klein: "pindakaas, komkommer" (of de naam van één optie).
+export function keuzeNamen(r, keuze) {
+  const opties = r?.keuzes?.opties || [];
+  if (!opties.length || keuze == null) return "";
+  const gekozen = r.keuzes.vrij_kiezen ? gekozenOpties(opties, keuze) : opties.filter((o) => o.id === keuze);
+  return gekozen.map((o, i) => (r.keuzes.vrij_kiezen && i ? o.naam.toLowerCase() : o.naam)).join(", ");
+}
+
 // Bewaarde (zelfgekookte) porties. Vuistregel voor hoe lang ze goed blijven; daarna
-// krijgen ze een waarschuwing. Pas de getallen gerust aan.
-export const BEWAARDAGEN = { koelkast: 3, vriezer: 90 };
+// krijgen ze een waarschuwing. Pas de getallen gerust aan. (Het Voedingscentrum zegt 2 dagen
+// voor restjes in de koelkast; 3-4 dagen is de ruimere vuistregel.)
+export const BEWAARDAGEN = { koelkast: 4, vriezer: 90 };
 export const PORTIE_PLEKKEN = [["koelkast", "Koelkast"], ["vriezer", "Vriezer"]];
 
 // Hoe lang een portie al op zijn huidige plek ligt, en of dat te lang is.
@@ -1497,8 +1583,8 @@ export function stelPlanVoor(data, opties = {}) {
     if (!beste) continue;
     const { r } = beste;
     const porties = r.porties * Math.max(1, Math.ceil(eters / r.porties));
-    // "Naar voorraad": geen vaste keuze, die volgt wat er in huis is (kiesKeuze).
-    const keuze = r.keuzes?.naar_voorraad ? null : r.keuzes?.opties?.[0]?.id;
+    // "Naar voorraad" en "vrij kiezen": geen vaste keuze, die volgt wat er in huis is (kiesKeuze).
+    const keuze = r.keuzes?.naar_voorraad || r.keuzes?.vrij_kiezen ? null : r.keuzes?.opties?.[0]?.id;
     const kook = { tid: tid(), recept: r.id, porties, eten: Math.min(eters, porties), dag: vak.dag, moment: vak.moment,
       ...(keuze ? { keuze } : {}), redenen: redenenVoor(r, beste.l, beste.dek, metVoorraad, vak.dag, beste.actie) };
     neem(kook);

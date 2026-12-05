@@ -38,9 +38,32 @@ export function gram(regel, ing, eenheden) {
 export function* regels(recept, keuze) {
   for (const stap of recept.stappen || []) yield* stap.ingredienten || [];
   const opties = recept.keuzes?.opties || [];
-  if (opties.length) {
-    const optie = opties.find((o) => o.id === keuze) || opties[0];
-    yield* optie.ingredienten || [];
+  if (!opties.length) return;
+  if (recept.keuzes.vrij_kiezen) {
+    yield* vrijeRegels(opties, keuze);
+    return;
+  }
+  const optie = opties.find((o) => o.id === keuze) || opties[0];
+  yield* optie.ingredienten || [];
+}
+
+// Keuzes "vrij kiezen" (beleg en groente bij boterhammen): elke optie is één ding met een `groep`,
+// en `keuze` is een lijst optie-ids (wat erop zat). Per groep is de hoeveelheid die van één
+// maaltijd: kies je er meer uit dezelfde groep, dan delen ze die (twee soorten beleg = van elk de
+// helft). Zonder keuze (null): de eerste optie van elke groep; een lege lijst: niets.
+export const groepVan = (optie) => optie.groep || "";
+export function gekozenOpties(opties, keuze) {
+  const lijst = Array.isArray(keuze) ? keuze : keuze ? [keuze] : null;
+  if (lijst) return opties.filter((o) => lijst.includes(o.id));
+  const gezien = new Set();
+  return opties.filter((o) => !gezien.has(groepVan(o)) && gezien.add(groepVan(o)));
+}
+function* vrijeRegels(opties, keuze) {
+  const gekozen = gekozenOpties(opties, keuze);
+  const n = {};
+  for (const o of gekozen) n[groepVan(o)] = (n[groepVan(o)] || 0) + 1;
+  for (const o of gekozen) {
+    for (const r of o.ingredienten || []) yield r.hoeveelheid == null ? r : { ...r, hoeveelheid: r.hoeveelheid / n[groepVan(o)] };
   }
 }
 

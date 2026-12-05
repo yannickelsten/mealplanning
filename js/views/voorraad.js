@@ -1,7 +1,7 @@
 import { bewaarIngredient, laad, wijzig } from "../store.js";
 import { gram } from "../voeding.js";
 import { aansnijdbaar, BIJNA_OP, bewaren, bijnaOp, eersteOptie, gaatMee, gauwOp, geschatGebruikt, ingekochtLoggen, ingVan, minimumVan,
-  openen, opTegen, perStuk, PLEKKEN, rond, soortVan, standaardPlek, toonPartij, toonPartijen, tussendoor, verpakkingOpties,
+  nogGoedTot, openen, opTegen, perStuk, PLEKKEN, rond, soortVan, standaardPlek, toonPartij, toonPartijen, tussendoor, verpakkingOpties,
   voorraadEenheden } from "../planning.js";
 import { dagenTot, datumNl, esc, melding, nieuwId, nl, vandaag } from "../util.js";
 import { ikoon } from "../iconen.js";
@@ -135,7 +135,7 @@ export function voorraad(main, data) {
       <button class="knop primair" id="nieuw">${ikoon("plus")}Toevoegen</button></div>
     ${heeftIets ? `<div class="zoekbalk"><label class="zoekveld">${ikoon("search")}<input type="search" id="zoek" placeholder="Zoeken…" aria-label="Zoek in voorraad" value="${esc(f.zoek)}" autocomplete="off"></label></div>
       <p class="legenda"><span>${ikoon("package-open")} open</span><span>${ikoon("circle-check")} op</span><span>${ikoon("trash-2")} weggegooid</span>
-        <span>${ikoon("utensils")} gegeten</span><span>${ikoon("snowflake")} naar vriezer</span></p>` : ""}
+        <span>${ikoon("utensils")} gegeten</span><span>${ikoon("snowflake")} naar vriezer</span><span>${ikoon("thumbs-up")} nog goed</span></p>` : ""}
     <div id="lijst"></div>`;
 
   // Eén partij als één regel: naam · hoeveel (met "open") · houdbaar · knoppen. Wanneer gekocht of
@@ -150,6 +150,8 @@ export function voorraad(main, data) {
       <span class="v-hv">${hvTekst(p, data)}</span>
       <span class="v-tht">${opBadge(p, data)}</span>
       <span class="v-acties">
+        ${gauwIds.has(p.id) && nogGoedTot(p, data) ? `<button class="ikoonknop" data-nog-goed title="Nog goed: tot ${esc(datumNl(nogGoedTot(p, data)))} uit 'Gauw op'"
+          aria-label="Nog goed">${ikoon("thumbs-up")}</button>` : ""}
         ${openKnop(p, data)}
         <button class="ikoonknop" data-op title="Op (komt op de boodschappenlijst)" aria-label="Op">${ikoon("circle-check")}</button>
         <button class="ikoonknop gevaar" data-weg title="Weggegooid" aria-label="Weggegooid">${ikoon("trash-2")}</button>
@@ -240,6 +242,12 @@ export function voorraad(main, data) {
       weghalen(data, p, "weg").then(herteken, fout);
     } else if (ev.target.closest("[data-op]")) {
       weghalen(data, p, "op").then(herteken, fout);
+    } else if (ev.target.closest("[data-nog-goed]")) {
+      // Ziet er nog goed uit: een latere tht (de helft van het bewaaradvies), met "Ongedaan maken".
+      const tot = nogGoedTot(p, data);
+      const voor = kopie(data, p.ingredient);
+      wijzig("voorraad", (doc) => { const x = doc.ingredienten.find((y) => y.id === p.id); if (x) x.tht = tot; })
+        .then((d) => { melding(`${naam}: nog goed tot ${datumNl(tot)}`, terugzetten(data, p.ingredient, voor)); herteken(d); }, fout);
     } else if (ev.target.closest("[data-open]")) {
       const voor = kopie(data, p.ingredient);
       wijzig("voorraad", (doc) => {
