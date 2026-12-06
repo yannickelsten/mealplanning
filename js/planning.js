@@ -398,7 +398,8 @@ export function pakVanLink(ing) {
 
 // Alle manieren om een soort te kopen, voor een keuzelijst ("Wat heb je gekocht?"): de
 // verpakkingen van het ingrediënt en zijn varianten, en losse eenheden.
-// [{waarde: "slug|eenheid", slug, eenheid, gram?, tekst, nieuw?}]
+// [{waarde: "slug|eenheid", slug, eenheid, gram?, tekst, kort?, nieuw?}]; `kort` = zonder de variant
+// ("pot (400g)"), voor een smalle keuzelijst.
 // Met `vrij` (waar ook het gewicht gevraagd en getoond wordt, zoals bij Voorraad): ook een verpakking
 // die alleen uit de Jumbo-link bekend is (nieuw: het gewicht staat al ingevuld, je bevestigt het), en
 // als er nog geen verpakking bekend is elke verpakking (gewicht invullen). Een geraden gewicht wordt
@@ -409,7 +410,7 @@ export function verpakkingOpties(data, soort, { vrij = false } = {}) {
   const g = (x) => toonHoeveelheid([{ hoeveelheid: x, eenheid: "g" }]);
   const variantNaam = (s) => (s !== s0 ? ` · ${data.ingredienten[s].naam}` : "");
   const uit = verpakkingen(data, s0).map((v) => ({ slug: v.slug, eenheid: v.eenheid, gram: v.gram,
-    tekst: `${v.eenheid} (${g(v.gram)})${variantNaam(v.slug)}` }));
+    tekst: `${v.eenheid} (${g(v.gram)})${variantNaam(v.slug)}`, kort: `${v.eenheid} (${g(v.gram)})` }));
   const slugs = [s0, ...variantenVan(data, s0)];
   for (const s of vrij ? slugs : []) {
     // Alleen als er nog helemaal geen verpakking bekend is (en niet dubbel met de standaardvariant).

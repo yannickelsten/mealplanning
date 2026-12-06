@@ -19,7 +19,8 @@ export const nl = (v, dec = 0) =>
 export const euro = (v) =>
   v.toLocaleString("nl-NL", { style: "currency", currency: "EUR" });
 
-function rondMaat(v) {
+// Gewicht en volume zoals je ze leest: 333 → 335, 47,3 → 47, 2,3 → 2,5.
+export function rondMaat(v) {
   if (v >= 100) return Math.round(v / 5) * 5;
   if (v >= 10) return Math.round(v);
   return Math.round(v * 2) / 2;

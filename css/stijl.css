@@ -747,12 +747,19 @@ details.voor p { margin: 6px 0 0; }
 .b-hv { color: var(--zacht); font-variant-numeric: tabular-nums; }
 .b-detail { color: var(--zacht); flex-basis: 100%; padding-left: 28px; order: 3; }
 .b-acties { display: flex; gap: 4px; margin-left: auto; }
-.b-item.af .b-naam, .b-item.af .b-hv { text-decoration: line-through; color: var(--zacht); }
-/* afgevinkt: hoeveel je pakte, aan te tikken (In je mandje) */
-.b-item.af .b-mandje { font: inherit; background: none; border: 0; cursor: pointer; color: var(--inkt);
-  text-decoration: underline dotted; padding: 4px 6px; margin: -4px -2px; display: inline-flex; align-items: center; gap: 4px; }
-.b-mandje .ik { width: 14px; height: 14px; color: var(--zacht); }
-.mandje-regels { padding-left: 0; }
+.b-item.af .b-naam { text-decoration: line-through; color: var(--zacht); }
+/* afgevinkt = in je mandje: per regel − hoeveel + en de verpakking, in plaats van wat de lijst zei */
+.b-item.af .b-hv, .b-item:not(.af) .b-mandje { display: none; }
+.b-mandje { order: 2; flex-basis: 100%; display: grid; gap: 6px; padding: 2px 0 4px 28px; }
+.bm-regel { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bm-regel .stapper { flex: none; width: 32px; height: 32px; padding: 0; touch-action: manipulation; }
+.bm-regel input { flex: none; width: 4.2em; padding: 5px 2px; text-align: center; font: inherit; color: inherit;
+  font-variant-numeric: tabular-nums; background: var(--kaart); border: 1px solid var(--lijn); border-radius: 8px;
+  appearance: textfield; -moz-appearance: textfield; }
+.bm-regel input::-webkit-inner-spin-button, .bm-regel input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.bm-regel select { flex: 0 1 auto; min-width: 0; margin-left: 4px; font: inherit; font-size: .9rem; color: inherit;
+  background: var(--kaart); border: 1px solid var(--lijn); border-radius: 8px; padding: 6px 4px 6px 8px; }
+@media (pointer: coarse) { .bm-regel .stapper { width: 40px; height: 40px; } }
 .b-nakijken .b-detail { flex-basis: auto; padding-left: 0; order: 0; }
 .b-klaar { margin: 20px 0; }
 /* "Klaar met winkelen": per ingrediënt wat je kocht (hoeveel + welke verpakking) en waar het heen gaat */
