@@ -205,7 +205,7 @@ export function boodschappen(main, data) {
         sleutel: x.sleutel, slug: x.slug, ing: x.ing, naam: x.ing.naam, groep: x.ing.groep,
         // Wat je koopt: verpakkingen (met de variant: pot of pak), of de hoeveelheden zelf.
         standaard: pakken || x.rest.map((q) => ({ ...q, slug: x.slug })),
-        later: x.later, prijs: pakken ? prijsVanPakken(pakken, x.slug, data) : prijsVan(x.rest, x.ing, e), alleenOp, actie,
+        later: x.later, naVakantie: x.naVakantie, prijs: pakken ? prijsVanPakken(pakken, x.slug, data) : prijsVan(x.rest, x.ing, e), alleenOp, actie,
         hv: alleenOp ? pakTekst || "is op" : pakTekst || toonHoeveelheid(x.rest, e, x.ing),
         kort,
         detail: [waarom,
@@ -227,7 +227,7 @@ export function boodschappen(main, data) {
   const extraSoorten = new Set(data.boodschappen.extra.filter((x) => x.ingredient && data.ingredienten[x.ingredient])
     .map((x) => soortVan(data, x.ingredient)));
   // Even nakijken: "in huis" en naar schatting bijna op. Nog genoeg, of kopen?
-  const nakijken = lijst.filter((x) => x.status === "nakijken" && !extraSoorten.has(x.slug))
+  const nakijken = lijst.filter((x) => x.status === "nakijken" && !x.naVakantie && !extraSoorten.has(x.slug))
     .sort((a, b) => a.ing.naam.localeCompare(b.ing.naam, "nl"));
   // Slim inslaan: in de aanbieding, blijft lang goed, gebruik je vaak. Niet wat al op de lijst staat.
   const inslaan = koopAdvies(data, lijst).filter((x) => !extraSoorten.has(x.slug));
@@ -237,7 +237,13 @@ export function boodschappen(main, data) {
   const inHuis = lijst.filter((x) => x.status === "genoeg" || x.status === "onzeker");
   // Nu kopen, en verse dingen die pas later in de week nodig zijn apart.
   const nu = rijen.filter((r) => !r.later);
-  const later = rijen.filter((r) => r.later).sort((a, b) => a.later.localeCompare(b.later));
+  const later = rijen.filter((r) => r.later && !r.naVakantie).sort((a, b) => a.later.localeCompare(b.later));
+  // Vlak voor een vakantie: wat niet voor een gerecht is en de reis niet overleeft (vaste voorraad,
+  // bijna op, op) wacht tot je terug bent. Telt niet mee en gaat niet mee bij Kopiëren.
+  const naVakantie = [...rijen.filter((r) => r.naVakantie), ...lijst.filter((x) => x.naVakantie && x.status === "nakijken")
+    .map((x) => ({ naam: x.ing.naam, kort: "bijna op?" }))].sort((a, b) => a.naam.localeCompare(b.naam, "nl"));
+  // Terug van vakantie: wat je meestal in huis hebt en nu niet (voorstellen, één tik op de lijst).
+  const thuis = lijst.thuis.filter((x) => !extraSoorten.has(x.slug));
   const groepen = [...new Set(nu.map((r) => r.groep))]
     .sort((a, b) => volgorde(a) - volgorde(b) || a.localeCompare(b, "nl"));
   const aantalAf = rijen.filter((r) => af.has(r.sleutel)).length;
@@ -304,8 +310,16 @@ export function boodschappen(main, data) {
     ${nu.length ? groepen.map((g) => `<section class="categorie"><h2>${esc(groepTitel(g))}</h2>
       <ul class="blijst">${nu.filter((r) => r.groep === g).sort((a, b) => a.naam.localeCompare(b.naam, "nl")).map(rijHtml).join("")}</ul></section>`).join("")
       : gerechten.length && !later.length ? `<p class="leeg-tekst">Je hebt alles in huis.</p>` : ""}
+    ${thuis.length ? `<section class="categorie b-slim"><h2 class="met-ik">${ikoon("house")}Meestal in huis <small>terug van vakantie: nu niet in huis</small></h2>
+      <ul class="blijst">${thuis.map((x) => `<li class="b-item" data-slug="${esc(x.slug)}">
+        <span class="b-naam" title="${esc(`Koop je meestal elke ±${nl(gaatMee(data, x.slug))} dagen`)}">${esc(x.ing.naam)}</span>
+        <span class="b-acties"><button class="ikoonknop" data-inslaan title="Op de lijst" aria-label="Op de lijst">${ikoon("shopping-cart")}</button></span></li>`).join("")}</ul></section>` : ""}
     ${later.length ? `<section class="categorie later"><h2 class="met-ik">${ikoon("clock")}Later kopen <small>vers, pas later nodig</small></h2>
       <ul class="blijst">${later.map(rijHtml).join("")}</ul></section>` : ""}
+    ${naVakantie.length ? `<details class="b-inhuis b-navakantie"><summary>${ikoon("plane")} Na je vakantie (${naVakantie.length})</summary>
+      <p class="hint">Niet voor een gerecht en het blijft niet goed tot je terug bent: na je vakantie staat het hier vanzelf weer.</p>
+      <ul class="blijst">${naVakantie.map((r) => r.sleutel ? rijHtml(r) : `<li class="b-item"><span class="b-naam">${esc(r.naam)}</span>
+        <small class="b-detail">${esc(r.kort)}</small></li>`).join("")}</ul></details>` : ""}
     ${aantalAf ? `<div class="knoppen b-klaar"><button class="knop primair" id="naar-voorraad">${ikoon("check")}Klaar met winkelen (${aantalAf})</button></div>` : ""}
     ${nakijken.length ? `<section class="categorie b-nakijken"><h2 class="met-ik">${ikoon("circle-help")}Even nakijken <small>bijna op?</small></h2>
       <ul class="blijst">${nakijken.map((x) => `<li class="b-item" data-slug="${esc(x.slug)}">

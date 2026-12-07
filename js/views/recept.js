@@ -96,8 +96,8 @@ export function recept(main, data, id) {
       <a class="terug" href="#/recepten">← Recepten</a>
       <span class="acties">
         ${zk ? "" : `<a class="knop klein primair" href="#/recept/${esc(id)}/koken" title="Kookstand: stap voor stap">${ikoon("chef-hat")}Koken</a>`}
-        ${opMenu ? `<a class="knop klein" href="#/" title="Staat op het menu">${ikoon("calendar")}${gepland ? esc(`${weekdag(gepland.dag)} ${MOMENT_NAAM[momentVan(gepland, data)].toLowerCase()}`) : "Op het menu"}</a>`
-          : `<button class="knop klein" data-plan title="Kies een dag en maaltijd">${ikoon("calendar-plus")}Inplannen</button>`}
+        ${opMenu ? `<a class="knop klein" href="#/" title="Staat op het menu">${ikoon("calendar")}${gepland ? esc(`${weekdag(gepland.dag)} ${MOMENT_NAAM[momentVan(gepland, data)].toLowerCase()}`) : "Op je kooklijst"}</a>`
+          : `<button class="knop klein" data-plan title="Deze week koken, of op een dag en maaltijd">${ikoon("calendar-plus")}Inplannen</button>`}
         ${zk ? `<button class="knop klein" data-gekookt title="Vandaag gegeten: in het logboek">${ikoon("check")}Gegeten</button>`
           : `<button class="knop klein" data-gekookt title="In het logboek, porties bewaren">${ikoon("check")}Gekookt</button>`}
         <a class="ikoonknop alleen-laptop" href="#/recept/${esc(id)}/bewerken" title="Bewerken" aria-label="Bewerken">${ikoon("pencil")}</a>

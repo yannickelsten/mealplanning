@@ -1,5 +1,5 @@
 import { wijzig } from "../store.js";
-import { afvinken, kiesKeuze, kookInVoorraad, kookVerdeling, momentVan, optieInHuis, portiesNemen, restenNaKoken,
+import { afvinken, kiesKeuze, kookInVoorraad, kookVerdeling, momentNu, momentVan, optieInHuis, portiesNemen, restenNaKoken,
   toonPartijen, verbruik, zonderKoken } from "../planning.js";
 import { groepVan } from "../voeding.js";
 import { breuk, esc, melding, nieuwId, vandaag } from "../util.js";
@@ -97,9 +97,10 @@ async function vastleggen(data, kookbeurten, eten = []) {
       for (const k of kookbeurten) {
         if (!k.menuId) continue;
         restenNaKoken(doc, data, k.menuId, k.datum, k.verdeling.koelkast || 0);
-        if (k.afvinken !== false) afvinken(doc, k.menuId, k.datum);
+        // Van de kooklijst (zonder dag): het krijgt het moment van nu (lunch of avondeten).
+        if (k.afvinken !== false) afvinken(doc, k.menuId, k.datum, momentNu(k.recept, data));
       }
-      for (const e of eten) if (e.menuId) afvinken(doc, e.menuId, e.datum);
+      for (const e of eten) if (e.menuId) afvinken(doc, e.menuId, e.datum, momentNu(data.recepten[e.recept], data));
       menuIds.clear();
       const na = new Map(doc.gerechten.map((g) => [g.id, JSON.stringify(g)]));
       for (const id of new Set([...vooraf.keys(), ...na.keys()])) if (vooraf.get(id) !== na.get(id)) menuIds.add(id);

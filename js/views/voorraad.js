@@ -1,10 +1,11 @@
 import { bewaarIngredient, laad, wijzig } from "../store.js";
 import { gram } from "../voeding.js";
 import { aansnijdbaar, BIJNA_OP, bewaren, bijnaOp, eersteOptie, gaatMee, gauwOp, geschatGebruikt, ingekochtLoggen, ingVan, minimumVan,
-  nogGoedTot, openen, opTegen, perStuk, PLEKKEN, rond, soortVan, standaardPlek, toonPartij, toonPartijen, tussendoor, verpakkingOpties,
-  voorraadEenheden } from "../planning.js";
+  naarVriezer, nogGoedTot, openen, opTegen, perStuk, PLEKKEN, rond, soortVan, standaardPlek, toonPartij, toonPartijen, tussendoor, verpakkingOpties,
+  voorraadEenheden, vakantieVan } from "../planning.js";
 import { dagenTot, datumNl, esc, melding, nieuwId, nl, vandaag } from "../util.js";
 import { ikoon } from "../iconen.js";
+import { ideeVenster } from "./ideeen.js";
 import { aantalPorties, koppelPorties, oudePorties, portiesHtml } from "./porties.js";
 
 const f = { zoek: "" };
@@ -126,7 +127,11 @@ export function voorraad(main, data) {
       || (a.p.geopend ? 0 : 1) - (b.p.geopend ? 0 : 1) || (a.p.gekocht || "").localeCompare(b.p.gekocht || ""));
   // Wat gauw op moet (ingrediënten binnen 3 dagen, porties die al een tijdje liggen) staat bovenaan
   // in één groep, en niet nog eens bij zijn plek.
-  const gauwIds = new Set(gauwOp(data).map((x) => x.p.id));
+  const gauw = gauwOp(data);
+  const gauwIds = new Set(gauw.map((x) => x.p.id));
+  const gauwDatum = new Map(gauw.map((x) => [x.p.id, x.datum]));
+  const reisIds = new Set(gauw.filter((x) => x.voorVertrek).map((x) => x.p.id)); // alleen gauw door de vakantie
+  const reis = vakantieVan(data);
   const oudIds = new Set(oudePorties(data).map((p) => p.id));
   const heeftIets = partijen.length || data.voorraad.porties.length;
 
@@ -148,9 +153,11 @@ export function voorraad(main, data) {
         ${ing ? "" : `<span class="badge waarsch">onbekend ingrediënt</span>`}
         ${onbekendGewicht ? `<span class="badge waarsch" title="Tik om het gewicht in te vullen">gewicht per ${esc(p.eenheid)}?</span>` : ""}</span>
       <span class="v-hv">${hvTekst(p, data)}</span>
-      <span class="v-tht">${opBadge(p, data)}</span>
+      <span class="v-tht">${reisIds.has(p.id) ? `<span class="badge waarsch" title="Gaat over de datum terwijl je weg bent: op vóór ${esc(datumNl(reis.vertrek))}, of de vriezer in">${ikoon("plane")}vóór vertrek</span>` : opBadge(p, data)}</span>
       <span class="v-acties">
-        ${gauwIds.has(p.id) && nogGoedTot(p, data) ? `<button class="ikoonknop" data-nog-goed title="Nog goed: tot ${esc(datumNl(nogGoedTot(p, data)))} uit 'Gauw op'"
+        ${reis?.aanloop && gauwIds.has(p.id) && p.plek !== "vriezer" ? `<button class="ikoonknop" data-vries title="Naar de vriezer (dan overleeft het de vakantie)"
+          aria-label="Naar de vriezer">${ikoon("snowflake")}</button>` : ""}
+        ${gauwIds.has(p.id) && !reisIds.has(p.id) && nogGoedTot(p, data) ? `<button class="ikoonknop" data-nog-goed title="Nog goed: tot ${esc(datumNl(nogGoedTot(p, data)))} uit 'Gauw op'"
           aria-label="Nog goed">${ikoon("thumbs-up")}</button>` : ""}
         ${openKnop(p, data)}
         <button class="ikoonknop" data-op title="Op (komt op de boodschappenlijst)" aria-label="Op">${ikoon("circle-check")}</button>
@@ -184,11 +191,12 @@ export function voorraad(main, data) {
     const zichtbaar = partijen.filter((x) => !z || (x.ing?.naam || x.p.ingredient).toLowerCase().includes(z));
     const zoekt = (p) => !z || (data.recepten[p.recept]?.titel || p.recept).toLowerCase().includes(z);
     // Gauw op
-    const gauwLijst = zichtbaar.filter((x) => gauwIds.has(x.p.id)).sort((a, b) => opTegen(a.p, data).localeCompare(opTegen(b.p, data)));
+    const gauwLijst = zichtbaar.filter((x) => gauwIds.has(x.p.id)).sort((a, b) => gauwDatum.get(a.p.id).localeCompare(gauwDatum.get(b.p.id)));
     const gauwPorties = portiesHtml(data, { zoek: f.zoek, filter: (p) => oudIds.has(p.id) });
     const gauwVak = gauwLijst.length || gauwPorties ? `<section class="plekvak gauw">
-      <h2 class="plekkop met-ik">${ikoon("triangle-alert")}Gauw op
-        ${gauwLijst.length ? `<a class="knop klein" href="#/menu/voorraad">${ikoon("book-open")}Recepten hiermee</a>` : ""}</h2>
+      <h2 class="plekkop met-ik">${ikoon("triangle-alert")}Gauw op${reis?.aanloop ? ` <small>vóór je vertrek ${esc(datumNl(reis.vertrek))}</small>` : ""}
+        ${gauwLijst.length ? `<a class="knop klein" href="#/menu/voorraad">${ikoon("book-open")}Recepten hiermee</a>
+          <button type="button" class="knop klein" data-idee title="Wat weg dreigt te gaan en nog in geen recept samen zit: een idee om met Claude uit te werken">${ikoon("lightbulb")}Recept-idee</button>` : ""}</h2>
       ${gauwPorties}
       ${gauwLijst.length ? `<ul class="vlijst">${gauwLijst.map((x) => partijRij(x, true)).join("")}</ul>` : ""}
     </section>` : "";
@@ -230,6 +238,7 @@ export function voorraad(main, data) {
       groep.setAttribute("aria-expanded", String(!sub.hidden));
       return;
     }
+    if (ev.target.closest("[data-idee]")) return ideeVenster(data);
     const knop = ev.target.closest("[data-partij]");
     if (knop) return partijDialoog(data, data.voorraad.ingredienten.find((x) => x.id === knop.dataset.partij), herteken);
     const li = ev.target.closest("li[data-id]");
@@ -242,6 +251,11 @@ export function voorraad(main, data) {
       weghalen(data, p, "weg").then(herteken, fout);
     } else if (ev.target.closest("[data-op]")) {
       weghalen(data, p, "op").then(herteken, fout);
+    } else if (ev.target.closest("[data-vries]")) {
+      // Vóór vertrek de vriezer in: zelfde partij, andere plek (de tht vervalt), met "Ongedaan maken".
+      const voor = kopie(data, p.ingredient);
+      wijzig("voorraad", (doc) => { doc.ingredienten = naarVriezer(doc.ingredienten, p.id); })
+        .then((d) => { melding(`${naam} in de vriezer`, terugzetten(data, p.ingredient, voor)); herteken(d); }, fout);
     } else if (ev.target.closest("[data-nog-goed]")) {
       // Ziet er nog goed uit: een latere tht (de helft van het bewaaradvies), met "Ongedaan maken".
       const tot = nogGoedTot(p, data);

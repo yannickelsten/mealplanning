@@ -1,8 +1,8 @@
 // Bewaarde porties (mealprep): lijst + wat je ermee kunt doen. Gebruikt op "Wat eten we?"
 // en "Voorraad".
 import { wijzig } from "../store.js";
-import { BEWAARDAGEN, bewaardePorties, portieStatus } from "../planning.js";
-import { breuk, datumNl, duur, esc, melding, nieuwId, nl, vandaag } from "../util.js";
+import { BEWAARDAGEN, bewaardePorties, portieStatus, vakantieVan } from "../planning.js";
+import { breuk, datumNl, duur, esc, melding, nieuwId, nl, plusDagen, vandaag } from "../util.js";
 import { ikoon } from "../iconen.js";
 
 const fout = (err) => melding(err.message);
@@ -34,11 +34,14 @@ export function aantalPorties(data, plek) {
   return `${nl(n, 1)} ${n === 1 ? "portie" : "porties"}`;
 }
 
-// Porties die (bijna) te lang liggen, voor de "gauw opmaken"-melding.
+// Porties die (bijna) te lang liggen, voor de "gauw opmaken"-melding. In de week voor een vakantie
+// ook wat in de koelkast de reis niet overleeft: opeten of de vriezer in.
 export function oudePorties(data) {
+  const reis = vakantieVan(data);
   return data.voorraad.porties.filter((p) => {
     const s = portieStatus(p);
-    return s.oud || (p.plek === "koelkast" && s.dagen >= BEWAARDAGEN.koelkast - 1);
+    return s.oud || (p.plek === "koelkast" && s.dagen >= BEWAARDAGEN.koelkast - 1)
+      || (reis?.aanloop && p.plek === "koelkast" && plusDagen(p.sinds, BEWAARDAGEN.koelkast) < reis.terug);
   });
 }
 

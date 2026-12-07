@@ -1,13 +1,14 @@
 import { wijzig } from "../store.js";
 import { afgeleideTags } from "../voeding.js";
 import { MOMENTEN, MOMENT_NAAM, actieKort, afvinken, bewaardPerGerecht, bewaardePorties, dagwaarde, dezeWeek,
-  etersPerMaaltijd, gauwOp, gerechtScore, heeftAanbiedingen, kiesKeuze, kookVerdeling, laatstGegeten, momentVan, portieStatus,
-  restErbij, restenVan, restVoorstel, zonderKoken } from "../planning.js";
+  etersPerMaaltijd, gauwOp, gerechtScore, heeftAanbiedingen, isWeg, kiesKeuze, kookDag, kookUiterlijk, kookVerdeling, laatstGegeten, momentNu,
+  momentVan, opTegen, planDagen, portieStatus, restErbij, restenVan, restVoorstel, uiterlijkTekst, vakantieVan, zonderKoken } from "../planning.js";
 import { dagenTot, datumNl, esc, geleden, houdbaar, melding, nieuwId, nl, plusDagen, vandaag, weekdag } from "../util.js";
 import { alsGepland, gegeten, gekookt } from "./gekookt.js";
 import { koppelPorties, portieActie, portiesHtml } from "./porties.js";
-import { huidigVoorstel, koppelVoorstel, planDialoog, stelVoorIn, voorstelBalk, voorstelTegel } from "./weekplan.js";
+import { huidigVoorstel, koppelVoorstel, planDialoog, ruwVoorstel, stelVoorIn, voorstelBalk, voorstelTegel } from "./weekplan.js";
 import { kiesGerecht, wanneer } from "./kiezen.js";
+import { ideeVenster } from "./ideeen.js";
 import { ikoon } from "../iconen.js";
 
 // Keuzes blijven bewaard zolang de pagina open is.
@@ -26,9 +27,30 @@ const tweeWeken = (begin) => Array.from({ length: 14 }, (_, n) => plusDagen(begi
 
 // Iets in vak (dag, moment) zetten, gekozen in het kiesvenster of via "Wanneer?" (ook vanaf een
 // receptpagina). soort "r" = koken, "v" = een bewaarde portie opeten, "k" = rest van kookbeurt `id`,
-// "elders" = hier eet je niet. Kook je meer porties dan je in één keer eet, dan opent meteen het
-// venster met de resten alvast voorgesteld. `extra`: {porties, keuze} (bv. van de receptpagina).
+// "m" = een gerecht van de kooklijst (menu-id `id`) krijgt dit vak, "elders" = hier eet je niet.
+// Kook je meer porties dan je in één keer eet, dan opent meteen het venster met de resten alvast
+// voorgesteld. Zonder dag ("Deze week, nog geen dag") gaat een recept op de kooklijst.
+// `extra`: {porties, keuze} (bv. van de receptpagina).
 export function zetOpMenu(data, { soort, id, dag, moment, extra = {} }, herteken) {
+  // Kook je meer dan je in één keer eet: het venster met de resten (alvast voorgesteld).
+  const metResten = (d, mid) => {
+    const g = d.menu.gerechten.find((x) => x.id === mid);
+    const r = g && d.recepten[g.recept];
+    if (g?.dag && r?.porties && !zonderKoken(r, d) && g.porties > etersPerMaaltijd(d) && !restenVan(d.menu.gerechten, g.id).length) {
+      gerechtDialoog(g, d, tweeWeken(vandaag()), herteken, { voorstel: true });
+    }
+  };
+  if (soort === "m") {
+    const titel = data.recepten[data.menu.gerechten.find((g) => g.id === id)?.recept]?.titel || "Het gerecht";
+    return wijzig("menu", (doc) => {
+      const x = doc.gerechten.find((g) => g.id === id);
+      if (x && !x.dag) Object.assign(x, { dag, moment });
+    }).then((d) => {
+      melding(`${titel}: ${weekdag(dag)} ${MOMENT_NAAM[moment].toLowerCase()}`);
+      herteken(d);
+      metResten(d, id);
+    }, fout);
+  }
   if (soort === "elders") {
     return wijzig("menu", (doc) => { doc.gerechten.push({ id: nieuwId(), dag, moment, elders: true }); }).then(herteken, fout);
   }
@@ -44,15 +66,12 @@ export function zetOpMenu(data, { soort, id, dag, moment, extra = {} }, herteken
   const r = data.recepten[id];
   if (!r) return;
   const porties = soort === "v" ? 1 : extra.porties || r.porties || 1;
-  const nieuw = { id: nieuwId(), recept: id, porties, dag, moment, ...(soort === "v" ? { uit: "voorraad" } : {}),
+  const nieuw = { id: nieuwId(), recept: id, porties, ...(dag ? { dag, moment } : {}), ...(soort === "v" ? { uit: "voorraad" } : {}),
     ...(extra.keuze ? { keuze: extra.keuze } : {}) };
   return wijzig("menu", (doc) => { doc.gerechten.push(nieuw); }).then((d) => {
-    melding(`${r.titel} staat op het menu: ${weekdag(dag)} ${MOMENT_NAAM[moment].toLowerCase()}`);
+    melding(dag ? `${r.titel} staat op het menu: ${weekdag(dag)} ${MOMENT_NAAM[moment].toLowerCase()}` : `${r.titel} staat op je kooklijst`);
     herteken(d);
-    if (soort === "r" && r.porties && porties > etersPerMaaltijd(d)) {
-      const g = d.menu.gerechten.find((x) => x.id === nieuw.id);
-      if (g) gerechtDialoog(g, d, tweeWeken(vandaag()), herteken, { voorstel: true });
-    }
+    if (soort === "r") metResten(d, nieuw.id);
   }, fout);
 }
 
@@ -88,6 +107,11 @@ function tegelMeta(g, data, gerechten) {
       ? [`${v.nu} nu`, v.resten && `${v.resten} later`, v.vriezer && `${v.vriezer} vriezer`].filter(Boolean).join(", ") : "";
     zet("cooking-pot", `${g.porties}${r.porties ? "" : "×"}${verdeling ? ` · ${verdeling}` : ""}`,
       `${g.porties} ${portieWoord(r, g.porties)} koken${verdeling ? `: ${verdeling}` : ""}`);
+    // Van de kooklijst (nog geen dag): uiterlijk wanneer koken.
+    if (!g.dag && !g.gegeten) {
+      const u = uiterlijkTekst(kookUiterlijk(g, data), plusDagen(kookDag(g), planDagen(data) - 1), g.vanaf);
+      zet("clock", u.kort, u.lang);
+    }
   }
   if (keuze) { html.unshift(esc(keuze)); tekst.unshift(keuze); }
   if (g.dag && g.dag < vandaag()) { html.push(esc(datumNl(g.dag))); tekst.push(`gepland voor ${datumNl(g.dag)}`); }
@@ -102,7 +126,8 @@ function tegel(g, data, gerechten) {
   const zk = soort === "kook" && zonderKoken(r, data); // boterhammen: ✓ = gegeten, meteen
   const m = g.gegeten ? { html: `${ikoon("check")}${soort === "kook" && !zk ? "gekookt" : "gegeten"}`, tekst: "" } : tegelMeta(g, data, gerechten);
   const klaar = g.gegeten ? "" : soort === "voorraad" || zk ? "Gegeten" : soort === "kook" ? "Gekookt…" : "";
-  return `<div class="wr-gerecht ${soort}${g.gegeten ? " gegeten" : ""}" data-id="${esc(g.id)}">
+  const gemist = !g.gegeten && g.dag && g.dag < vandaag(); // stond op een voorbije dag
+  return `<div class="wr-gerecht ${soort}${g.gegeten ? " gegeten" : ""}${gemist ? " gemist" : ""}" data-id="${esc(g.id)}">
     <a class="wr-titel" href="#/recept/${esc(r.id)}">${esc(r.titel)}</a>
     <div class="wr-onder">
       <small class="wr-meta"${m.tekst ? ` title="${esc(m.tekst)}"` : ""}>${m.html}</small>
@@ -176,7 +201,7 @@ function gerechtDialoog(g, data, kiesDagen, herteken, { voorstel = false } = {})
       `<option value="${esc(o.id)}" ${o.id === (vanzelf ? g.keuze : g.keuze || opties[0].id) ? "selected" : ""}>${esc(o.naam)}</option>`).join("")}</select></label>` : ""}
     ${kook ? `<div class="twee">
         <label class="veld"><span>${r.porties ? "Porties koken" : "Keer maken"}</span><input type="number" name="porties" min="1" step="1" value="${g.porties}"></label>
-        ${r.porties ? `<label class="veld"><span>Daarvan nu eten</span><input type="number" name="eten" min="0" step="1" value="${nuEten}"></label>` : ""}
+        ${r.porties ? `<label class="veld" data-nu-eten ${g.dag ? "" : "hidden"}><span>Daarvan nu eten</span><input type="number" name="eten" min="0" step="1" value="${nuEten}"></label>` : ""}
       </div>
       ${metResten ? `<div class="dl-resten"><span class="dl-sub">Resten <small>(later eten)</small></span>
         ${voorstel ? `<p class="hint">Kies waar de resten komen en sla op.</p>` : ""}
@@ -219,6 +244,9 @@ function gerechtDialoog(g, data, kiesDagen, herteken, { voorstel = false } = {})
   toonPlan();
   form.addEventListener("input", toonPlan);
   form.addEventListener("change", toonPlan);
+  // Zonder dag (op de kooklijst) kies je pas bij het koken wat je meteen eet.
+  const nuEtenEl = dlg.querySelector("[data-nu-eten]");
+  form.dag.addEventListener("change", () => { if (nuEtenEl) nuEtenEl.hidden = !form.dag.value; });
   if (metResten) {
     rijenEl.addEventListener("click", (e) => {
       if (!e.target.closest("[data-rij-weg]")) return;
@@ -297,7 +325,7 @@ function gerechtDialoog(g, data, kiesDagen, herteken, { voorstel = false } = {})
       x.porties = porties;
       // 'eten' alleen bewaren als er iets naar de vriezer gaat; anders volgt het uit de resten.
       const restSom = eigenResten.reduce((s, y) => s + y.porties, 0);
-      if (eten != null && eten + restSom < porties) x.eten = eten; else delete x.eten;
+      if (dag && eten != null && eten + restSom < porties) x.eten = eten; else delete x.eten;
     });
   });
   dlg.querySelector("[data-weg]").addEventListener("click", () => pas((x, doc) => {
@@ -344,7 +372,7 @@ function klaarMet(g, data, herteken) {
     return;
   }
   // Gegeten (zoveel porties als gepland; één portie zonder vragen): blijft grijs op het menu staan.
-  portieActie(data, p, "eten", () => wijzig("menu", (doc) => afvinken(doc, g.id, datum)).then(herteken, fout), { n: g.porties, datum });
+  portieActie(data, p, "eten", () => wijzig("menu", (doc) => afvinken(doc, g.id, datum, momentNu(r, data))).then(herteken, fout), { n: g.porties, datum });
 }
 
 // "3 d", "2 wk", "4 mnd": hoe lang geleden, kort.
@@ -421,12 +449,76 @@ function klaarVenster(data, recept, plek, herteken) {
   dlg.showModal();
 }
 
+// "Ik ben weg": eerste dag weg en hoeveel dagen (terug = de dag daarna thuis). Bewaard als
+// instellingen.vakantie {vertrek, terug}; Weghalen haalt het weg. Met "Ongedaan maken".
+function vakantieDialoog(data, herteken) {
+  const v = data.instellingen.vakantie;
+  const dlg = document.createElement("dialog");
+  dlg.className = "dialoog";
+  dlg.innerHTML = `<form novalidate>
+    <h2 class="dl-kop">Ik ben weg</h2>
+    <p class="hint">De week ervoor helpt de app opmaken wat de reis niet overleeft, en komt alleen op de
+      boodschappenlijst wat je dan nog nodig hebt (of wat lang goed blijft). Op de dagen dat je weg bent, plant hij niets.</p>
+    <div class="twee">
+      <label class="veld"><span>Eerste dag weg</span><input type="date" name="vertrek" value="${esc(v?.vertrek || "")}"></label>
+      <label class="veld"><span>Hoeveel dagen</span><input type="number" name="dagen" min="1" max="120" step="1"
+        value="${v ? dagenTot(v.terug) - dagenTot(v.vertrek) : 7}"></label>
+    </div>
+    <p class="hint" data-terug></p>
+    <p class="fout" hidden></p>
+    <div class="knoppen"><button class="knop primair" type="submit">Opslaan</button>
+      ${v ? `<button class="knop" type="button" data-weghalen>Weghalen</button>` : ""}
+      <button class="knop" type="button" data-annuleer>Annuleren</button></div>
+  </form>`;
+  document.body.append(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  const form = dlg.querySelector("form");
+  const geldig = () => /^\d{4}-\d{2}-\d{2}$/.test(form.vertrek.value) && Number(form.dagen.value) >= 1;
+  const terug = () => plusDagen(form.vertrek.value, Math.round(Number(form.dagen.value)));
+  const toon = () => { dlg.querySelector("[data-terug]").textContent = geldig() ? `Weer thuis op ${datumNl(terug())}.` : ""; };
+  toon();
+  form.addEventListener("input", toon);
+  const bewaar = (nieuw, tekst) => {
+    dlg.close();
+    wijzig("instellingen", (doc) => { if (nieuw) doc.vakantie = nieuw; else delete doc.vakantie; }).then((d) => {
+      melding(tekst, () => wijzig("instellingen", (doc) => { if (v) doc.vakantie = v; else delete doc.vakantie; }));
+      herteken(d);
+    }, (err) => melding(err.message));
+  };
+  dlg.querySelector("[data-annuleer]").addEventListener("click", () => dlg.close());
+  dlg.querySelector("[data-weghalen]")?.addEventListener("click", () => bewaar(null, "Vakantie weggehaald"));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!geldig()) {
+      const f = form.querySelector(".fout");
+      f.textContent = "Vul de eerste dag weg en het aantal dagen in.";
+      f.hidden = false;
+      return;
+    }
+    bewaar({ vertrek: form.vertrek.value, terug: terug() }, `Weg van ${datumNl(form.vertrek.value)} tot ${datumNl(plusDagen(terug(), -1))}`);
+  });
+  dlg.showModal();
+}
+
+// De regel boven het rooster als er een vakantie is: wanneer, hoe lang nog thuis, en in de aanloop
+// een link naar wat nog op moet (Voorraad). Na terugkomst: naar "Meestal in huis".
+function vakantieRegel(reis) {
+  if (!reis) return "";
+  const n = dagenTot(reis.vertrek);
+  const tekst = reis.thuis
+    ? `Welkom terug. Bij <a href="#/boodschappen">Boodschappen</a> staat wat je meestal in huis hebt.`
+    : `Weg ${esc(datumNl(reis.vertrek))} – ${esc(datumNl(plusDagen(reis.terug, -1)))}${reis.voor
+      ? ` · ${n === 1 ? "vandaag je laatste dag thuis" : `nog ${n} dagen thuis`}` : " · weer thuis " + esc(datumNl(reis.terug))}${reis.aanloop
+      ? ` · <a href="#/voorraad">wat moet nog op of de vriezer in?</a>` : ""}`;
+  return `<p class="reisregel">${ikoon("plane")}<span>${tekst}</span></p>`;
+}
+
 export function menu(main, data, sortering) {
   if (sortering) f.sortering = sortering === "voorraad" ? "voorraad" : f.sortering;
   const herteken = (d) => menu(main, d);
   const nu = vandaag();
   // De komende dagen vanaf vandaag (met ‹ › verder kijken). Wat op een dag gepland
-  // stond die al voorbij is, staat bij "Nog in te plannen".
+  // stond die al voorbij is, staat bij "Nog te koken".
   if (f.week && f.week <= nu) f.week = null;
   const begin = f.week || nu;
   const zichtbaar = SMAL.matches ? 7 : 4;
@@ -437,35 +529,43 @@ export function menu(main, data, sortering) {
   const gerechten = data.menu.gerechten.filter((g) => data.recepten[g.recept]);
   const elders = data.menu.gerechten.filter((g) => g.elders);
   const opMenu = new Set(gerechten.filter((g) => !g.gegeten).map((g) => g.recept));
-  const inTePlannen = gerechten.filter((g) => !g.gegeten && (!g.dag || g.dag < nu));
-  const voorbijGepland = inTePlannen.filter((g) => g.dag);
+  // "Nog te koken": wat op een voorbije dag stond (eerst, om af te vinken), dan de kooklijst
+  // (zonder dag), wat het eerst gekookt moet bovenaan.
+  const voorbijGepland = gerechten.filter((g) => !g.gegeten && g.dag && g.dag < nu);
+  const zonderDag = gerechten.filter((g) => !g.gegeten && !g.dag)
+    .map((g) => ({ g, u: !g.van && g.uit !== "voorraad" ? kookUiterlijk(g, data)?.dag || "9" : "99" }))
+    .sort((a, b) => a.u.localeCompare(b.u)).map((x) => x.g);
+  const inTePlannen = [...voorbijGepland, ...zonderDag];
+  // Een ruw voorstel staat in de balk, niet in de vakken.
   const voorstel = huidigVoorstel();
+  const inRooster = voorstel && !ruwVoorstel() ? voorstel.items : [];
+  const reis = vakantieVan(data);
   // Alleen de maaltijden die je plant (keuze in het weekplan-venster, anders lunch en avondeten),
   // plus elk moment waar in deze dagen iets staat. De rest met één klik erbij.
   const gepland = data.instellingen.planner?.momenten || ["lunch", "diner"];
   const inBeeld = (m) => weekDagen.some((d) => gerechten.some((g) => g.dag === d && momentVan(g, data) === m)
-    || elders.some((g) => g.dag === d && g.moment === m) || voorstel?.items.some((i) => i.dag === d && i.moment === m));
+    || elders.some((g) => g.dag === d && g.moment === m) || inRooster.some((i) => i.dag === d && i.moment === m));
   const momenten = MOMENTEN.filter(([m]) => f.alleMomenten || gepland.includes(m) || inBeeld(m));
   const verborgen = MOMENTEN.filter(([m]) => !momenten.some(([x]) => x === m));
   const rooster = `<div class="weekrooster" style="--dagen: ${zichtbaar}; --rijen: ${momenten.length + 1}">
     <div class="wr-labels" aria-hidden="true"><div></div>${momenten.map(([, naam]) => `<div class="wr-label">${naam}</div>`).join("")}</div>
-    ${weekDagen.map((d) => `<section class="wr-dag${d === nu ? " vandaag" : ""}">
-      <h3 class="wr-dagkop">${esc(weekdag(d))} <small>${esc(datumNl(d).replace(/^\S+ /, ""))}${d === nu ? " · vandaag" : ""}</small></h3>
+    ${weekDagen.map((d) => { const afwezig = isWeg(data, d, reis); return `<section class="wr-dag${d === nu ? " vandaag" : ""}${afwezig ? " weg" : ""}">
+      <h3 class="wr-dagkop">${esc(weekdag(d))} <small>${esc(datumNl(d).replace(/^\S+ /, ""))}${d === nu ? " · vandaag" : ""}${afwezig ? ` · ${ikoon("plane")}weg` : ""}</small></h3>
       ${momenten.map(([m, naam]) => {
         const hier = gerechten.filter((g) => g.dag === d && momentVan(g, data) === m);
         const weg = elders.filter((g) => g.dag === d && g.moment === m);
-        const vs = voorstel ? voorstel.items.filter((i) => i.dag === d && i.moment === m) : [];
+        const vs = inRooster.filter((i) => i.dag === d && i.moment === m);
         const leeg = !hier.length && !vs.length && !weg.length;
         return `<div class="wr-cel${leeg ? " leeg" : ""}">
           <span class="wr-celkop">${naam}</span>
           ${weg.map(eldersTegel).join("")}
           ${hier.map((g) => tegel(g, data, gerechten)).join("")}
           ${vs.map((i) => voorstelTegel(i, data)).join("")}
-          ${weg.length ? "" : `<button type="button" class="wr-plus${leeg ? "" : " klein"}" data-dag="${d}" data-moment="${m}"
+          ${weg.length || (afwezig && leeg) ? "" : `<button type="button" class="wr-plus${leeg ? "" : " klein"}" data-dag="${d}" data-moment="${m}"
             aria-label="${esc(naam)} op ${esc(datumNl(d))}: gerecht kiezen" title="Gerecht kiezen">${ikoon("plus")}</button>`}
         </div>`;
       }).join("")}
-    </section>`).join("")}
+    </section>`; }).join("")}
   </div>`;
 
   // Suggesties: dezelfde score als het kiesvenster en het weekplan (gerechtScore).
@@ -517,11 +617,13 @@ export function menu(main, data, sortering) {
           ${begin > nu ? `<button class="ikoonknop" data-week="-${zichtbaar}" title="Eerder" aria-label="Eerder">${ikoon("chevron-left")}</button>
             <button class="knop klein" data-week="0">Vandaag</button>` : ""}
           <button class="ikoonknop" data-week="${zichtbaar}" title="Later" aria-label="Later">${ikoon("chevron-right")}</button>
+          <button class="ikoonknop${reis ? " gekozen" : ""}" data-vakantie title="Ik ben weg (vakantie)" aria-label="Ik ben weg">${ikoon("plane")}</button>
           ${voorstel ? "" : `<button class="knop klein primair" data-voorstel
             title="Vult de lege vakken: wat je lang niet at, wat in huis is en gauw op moet, met afwisseling">${ikoon("sparkles")}Weekplan voorstellen</button>`}
         </span></div>
+      ${vakantieRegel(reis)}
       ${voorstel ? voorstelBalk(data, weekDagen.at(-1)) : ""}
-      ${inTePlannen.length ? `<div class="wr-los"><h3 class="wr-loskop">Nog in te plannen
+      ${inTePlannen.length ? `<div class="wr-los"><h3 class="wr-loskop">Nog te koken
         ${voorbijGepland.length ? `<button type="button" class="knop klein" data-alsgepland
           title="Alles wat op een voorbije dag stond vastleggen op die dag, zoals gepland (koken, resten, voorraad). Wat niet doorging: ✎ per gerecht.">${ikoon("check")}Gegeten zoals gepland</button>` : ""}</h3>
         <div class="wr-lostegels">${inTePlannen.map((g) => tegel(g, data, gerechten)).join("")}</div></div>` : ""}
@@ -547,9 +649,10 @@ export function menu(main, data, sortering) {
       </div>
       ${f.sortering === "voorraad" && !metVoorraad
         ? `<p class="waarschuwing los">Je voorraad is nog leeg: zet bij <a href="#/voorraad">Voorraad</a> wat je in huis hebt.</p>` : ""}
-      ${gauw.length ? `<p class="gauwregel">${ikoon("triangle-alert")}<span title="${esc(gauw.map((x) => `${x.ing?.naam || x.p.ingredient} (${x.p.geopend ? "open, " : ""}${houdbaar(x.datum)})`).join("\n"))}">Gauw op:
+      ${gauw.length ? `<p class="gauwregel">${ikoon("triangle-alert")}<span title="${esc(gauw.map((x) => `${x.ing?.naam || x.p.ingredient} (${x.p.geopend ? "open, " : ""}${x.datum !== opTegen(x.p, data) ? `vóór vertrek, ${datumNl(x.datum)}` : houdbaar(x.datum)})`).join("\n"))}">Gauw op:
         ${esc(gauw.slice(0, 4).map((x) => (x.ing?.naam || x.p.ingredient).toLowerCase().replace(/\s*\(.*?\)/g, "")).join(", "))}${gauw.length > 4 ? ` +${gauw.length - 4}` : ""}</span>
-        ${f.sortering !== "voorraad" ? `<button class="chip" data-gauw>Recepten hiermee</button>` : ""}</p>` : ""}
+        ${f.sortering !== "voorraad" ? `<button class="chip" data-gauw>Recepten hiermee</button>` : ""}
+        <button class="chip" data-idee title="Wat weg dreigt te gaan en nog in geen recept samen zit: een idee om met Claude uit te werken">${ikoon("lightbulb")}Recept-idee</button></p>` : ""}
       ${items.length ? `<div class="raster">${items.slice(0, f.aantal).map((i) => suggestieKaart(i, opMenu, metVoorraad)).join("")}</div>
         ${items.length > f.aantal ? `<p><button class="chip leeg" data-meer>Meer</button></p>` : ""}`
         : `<p class="leeg-tekst">${f.sortering === "favorieten"
@@ -567,6 +670,8 @@ export function menu(main, data, sortering) {
     f.week = d ? plusDagen(begin, d) : null;
     herteken(data);
   }));
+  main.querySelector("[data-idee]")?.addEventListener("click", () => ideeVenster(data));
+  main.querySelector("[data-vakantie]")?.addEventListener("click", () => vakantieDialoog(data, herteken));
   main.querySelector("[data-momenten]")?.addEventListener("click", () => { f.alleMomenten = !f.alleMomenten; herteken(data); });
   main.querySelectorAll(".wr-plus").forEach((b) => b.addEventListener("click", () => {
     const { dag, moment } = b.dataset;

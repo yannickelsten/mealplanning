@@ -90,6 +90,50 @@ export function nogGoedTot(p, data) {
   return plusDagen(vandaag(), Math.max(GAUW + 1, Math.ceil(adviesDagen(p, ing, data) / 2)));
 }
 
+// "Ik ben weg" (instellingen.vakantie = {vertrek, terug}): vertrek = de eerste dag weg, terug = de
+// eerste dag weer thuis. Eén regel voor alles: wat over de datum gaat terwijl je weg bent, moet op
+// vóór je vertrekt, dus telt alsof het op je laatste dag thuis over de datum gaat (`bruikbaarTot`).
+// In de aanloop (de week voor vertrek) is al wat zo vóór vertrek op moet "gauw" (`gauwDagen`), en
+// koopt de boodschappenlijst alleen wat een gerecht nodig heeft, of wat de reis overleeft. Na
+// terugkomst, tot je weer iets kocht: "Meestal in huis" (boodschappenlijst, items.thuis).
+const AANLOOP = 7; // dagen vóór vertrek
+const THUIS_DAGEN = 14; // na terugkomst hooguit zo lang "Meestal in huis"
+const isDatum = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+// De vakantie zoals die nu telt, of null (geen, ongeldig, of al terug en weer boodschappen gedaan).
+// {vertrek, terug, laatsteThuis, voor: nog niet weg, aanloop: binnen AANLOOP dagen weg, weg: nu weg,
+// thuis: weer terug}.
+export function vakantieVan(data) {
+  const v = data.instellingen?.vakantie;
+  if (!v || !isDatum(v.vertrek) || !isDatum(v.terug) || v.terug <= v.vertrek) return null;
+  const nu = vandaag();
+  const thuis = nu >= v.terug;
+  if (thuis && (-dagenTot(v.terug) >= THUIS_DAGEN || (data.logboek?.ingekocht || []).some((x) => x.datum >= v.terug))) return null;
+  return { vertrek: v.vertrek, terug: v.terug, laatsteThuis: plusDagen(v.vertrek, -1), voor: nu < v.vertrek,
+    aanloop: nu < v.vertrek && dagenTot(v.vertrek) <= AANLOOP, weg: nu >= v.vertrek && !thuis, thuis };
+}
+// Ben je op deze dag weg? Dan plant de app er niets.
+export const isWeg = (data, dag, v = vakantieVan(data)) => !!v && dag >= v.vertrek && dag < v.terug;
+// Een datum "op tegen" zoals die voor de planning telt: valt hij in je vakantie (en ben je nog
+// niet weg), dan je laatste dag thuis.
+export function bruikbaar(datum, data, v = vakantieVan(data)) {
+  return datum && v?.voor && datum >= v.vertrek && datum < v.terug ? v.laatsteThuis : datum;
+}
+export const bruikbaarTot = (p, data, v = vakantieVan(data)) => bruikbaar(opTegen(p, data), data, v);
+// Binnen hoeveel dagen iets "gauw op" moet: GAUW, en in de aanloop alles tot je laatste dag thuis.
+export function gauwDagen(data, v = vakantieVan(data)) {
+  return v?.aanloop ? Math.max(GAUW, dagenTot(v.laatsteThuis)) : GAUW;
+}
+
+// Een partij naar de vriezer (vóór vertrek): de tht geldt daar niet meer, het bewaaradvies van de
+// vriezer wel (zie opTegen). Geeft de partijen terug.
+export function naarVriezer(partijen, id) {
+  return partijen.map((p) => {
+    if (p.id !== id) return p;
+    const { tht, ...rest } = p;
+    return { ...rest, plek: "vriezer" };
+  });
+}
+
 // Een partij gaat open (past p aan): de tht van de dichte verpakking geldt dan niet meer, tenzij
 // die eerder is dan de houdbaarheid na openen.
 function naOpenen(p, b, datum) {
@@ -232,7 +276,7 @@ export function benodigd(gerechten, data, onderdelen = null) {
   for (const g of gerechten) {
     const r = data.recepten[g.recept];
     if (!r) continue;
-    const dag = g.dag && g.dag > nu ? g.dag : nu;
+    const dag = kookDag(g);
     // Zonder koken (boterhammen), vooruit gepland: alles hoeft er alleen te zijn (`aanwezig`),
     // zonder hoeveelheid; een zelfgemaakt onderdeel dat klaarstaat (hoemoes) is dan altijd genoeg.
     // Wat je echt at (`gegeten`, om af te boeken) telt wel met hoeveelheden. Een onderdeel dat niet
@@ -442,21 +486,40 @@ export function eersteOptie(opties, slug = null) {
 // Gerechten op het menu die gekookt moeten worden (niet: "uit de voorraad" opeten, niet de
 // rest van een kookbeurt die al op het menu staat, en niet wat al gekookt/gegeten is).
 // Wat op een voorbije dag stond telt niet mee (ook niet voor de boodschappen) tot het een
-// nieuwe dag krijgt: dat is gebeurd of niet doorgegaan ("Nog in te plannen").
+// nieuwe dag krijgt: dat is gebeurd of niet doorgegaan ("Nog te koken").
 export const teKoken = (data) => data.menu.gerechten.filter((g) => g.uit !== "voorraad" && !g.van && !g.gegeten
   && data.recepten[g.recept] && !(g.dag && g.dag < vandaag()));
+
+// De kooklijst ("Nog te koken"): gerechten op het menu zonder dag, die je deze week ergens kookt
+// (een ruw weekplan, of "Deze week, nog geen dag"). Hoe laat uiterlijk: kookUiterlijk.
+export const kookLijst = (data) => data.menu.gerechten.filter((g) => !g.dag && !g.gegeten && !g.van && g.uit !== "voorraad"
+  && data.recepten[g.recept]);
+
+// De dag waarop een gerecht op het menu gekookt wordt, voor wat er dan nodig is: zijn `dag`, anders
+// (op de kooklijst) `vanaf`, de eerste dag van het ruwe weekplan waar het uit kwam; nooit vóór vandaag.
+export function kookDag(g) {
+  const d = g.dag || g.vanaf;
+  return d && d > vandaag() ? d : vandaag();
+}
+
+// Hoeveel dagen je vooruit plant (keuze in het weekplan-venster).
+export const planDagen = (data) => data.instellingen.planner?.dagen || 7;
 
 // Een gerecht op het menu afvinken (gekookt of gegeten): het blijft grijs in het rooster staan,
 // op de dag dat je het at. Was dat een voorbije dag (later ingevuld), dan gaat het weg. Meteen
 // opruimen: afgevinkte gerechten en "elders" van voorbije dagen (het rooster toont die niet meer).
+// Een gerecht van de kooklijst (zonder dag) krijgt ook het moment waarop je het at (`moment`), zodat
+// het niet het avondeten bezet als je 's middags kookte.
 // Werkt op het menu-document (in wijzig("menu", …)).
-export function afvinken(doc, id, datum = vandaag()) {
+export function afvinken(doc, id, datum = vandaag(), moment = null) {
   const nu = vandaag();
   for (const g of doc.gerechten) {
     if (g.id !== id) continue;
     g.gegeten = true;
-    if (datum >= nu) g.dag = datum;
-    else delete g.dag; // voorbij: wordt hieronder opgeruimd
+    if (datum >= nu) {
+      if (!g.dag && moment) g.moment = moment;
+      g.dag = datum;
+    } else delete g.dag; // voorbij: wordt hieronder opgeruimd
   }
   doc.gerechten = doc.gerechten.filter((g) => !((g.gegeten || g.elders) && (!g.dag || g.dag < nu)));
 }
@@ -491,6 +554,16 @@ export function momentVan(g, data) {
   if (g.moment) return g.moment;
   const m = momentenVan(data.recepten[g.recept], data);
   return !m.length || m.includes("diner") ? "diner" : m[0];
+}
+
+// Bij welk moment van vandaag iets hoort dat je nu kookt of eet: het eerste moment dat bij het recept
+// past (en dat je plant) en nog niet voorbij is; laat op de avond het laatste.
+export function momentNu(r, data) {
+  const gepland = data.instellingen.planner?.momenten || ["lunch", "diner"];
+  const past = momentenVan(r, data);
+  const kies = MOMENTEN.map(([m]) => m).filter((m) => past.includes(m) && gepland.includes(m));
+  const lijst = kies.length ? kies : past.length ? past : ["diner"];
+  return lijst.find((m) => !voorbij(vandaag(), m)) || lijst.at(-1);
 }
 
 // De rest van een kookbeurt op het menu (gerechten met van = die id).
@@ -632,6 +705,10 @@ export const minimumVan = (data, slug) => (data.instellingen.minimum || {})[soor
 // staan in lijst.onderdelen. Verse dingen die pas later in de week nodig zijn krijgen `later`:
 // de dag vanaf wanneer je ze kunt kopen zonder dat ze bederven.
 export function boodschappenlijst(data) {
+  const reis = vakantieVan(data);
+  // Vlak voor en tijdens een vakantie: wat niet voor een gerecht is (vaste voorraad, bijna op, op)
+  // alleen als het de reis overleeft; de rest wacht tot je terug bent (`naVakantie`).
+  const mager = reis && (reis.aanloop || reis.weg);
   const onderdelen = bewaardeOnderdelen(data);
   const items = [];
   const m = benodigd(teKoken(data), data, onderdelen);
@@ -670,12 +747,36 @@ export function boodschappenlijst(data) {
     // Niet voor het menu en niets te kopen of na te kijken: hoort niet op deze lijst.
     if (!x.recepten.size && v.status !== "kopen" && v.status !== "nakijken") continue;
     const houdbaar = bewaren(x.ing, data).dagen;
+    if (mager && !x.recepten.size && plusDagen(vandaag(), houdbaar) < reis.terug) {
+      items.push({ ...x, ...v, partijen, later: reis.terug, naVakantie: true, sleutel: sleutelIng(x.slug) });
+      continue;
+    }
     const later = v.status === "kopen" && !x.minimum && op == null && dagenTot(x.dag) > houdbaar
       ? plusDagen(x.dag, -houdbaar) : null;
     items.push({ ...x, ...v, partijen, later, sleutel: sleutelIng(x.slug) });
   }
   items.onderdelen = onderdelen.gebruikt;
+  items.thuis = reis?.thuis ? meestalInHuis(data, items) : [];
   return items;
+}
+
+// Terug van vakantie: wat je geregeld koopt (gaatMee: een vast ritme, de laatste 60 dagen nog
+// gekocht) en nu niet in huis is, en nog niet op de lijst staat. Voorstellen, geen lijst: alleen
+// jij weet of je het nodig hebt. [{slug, ing}]
+function meestalInHuis(data, items) {
+  const opLijst = new Set([...items.filter((x) => x.status === "kopen" || x.status === "nakijken").map((x) => x.slug),
+    ...data.boodschappen.extra.filter((x) => x.ingredient && data.ingredienten[x.ingredient]).map((x) => soortVan(data, x.ingredient))]);
+  const grens = plusDagen(data.instellingen.vakantie.vertrek, -60);
+  const laatst = new Map();
+  for (const x of data.logboek.ingekocht || []) {
+    if (!data.ingredienten[x.ingredient]) continue;
+    const s = soortVan(data, x.ingredient);
+    if (!(laatst.get(s) >= x.datum)) laatst.set(s, x.datum);
+  }
+  return [...laatst].filter(([s, d]) => d >= grens && !opLijst.has(s) && !partijenVan(data, s).length
+      && !ingVan(data, s)?.altijd_in_huis && gaatMee(data, s) != null)
+    .map(([s]) => ({ slug: s, ing: ingVan(data, s) }))
+    .sort((a, b) => a.ing.naam.localeCompare(b.ing.naam, "nl"));
 }
 
 // Geschatte prijs van wat je koopt (lijst hoeveelheden of verpakkingen), of null zonder prijs.
@@ -746,7 +847,9 @@ export function afboeken(partijen, nodig, data, datum = vandaag()) {
   const { eenheden } = data;
   const lijst = partijen.map((p) => ({ ...p }));
   const volgorde = lijst.filter((p) => p.hoeveelheid != null).sort(opmaakVolgorde);
-  const gauw = (p) => { const d = opTegen(p, data); return !!d && dagenTot(d) <= GAUW; };
+  // Wat gauw op moet, gezien vanaf de kookdag (in het weekplan kan die na vandaag liggen).
+  const vanaf = dagenTot(datum > vandaag() ? datum : vandaag());
+  const gauw = (p) => { const d = opTegen(p, data); return !!d && dagenTot(d) - vanaf <= GAUW; };
   // Hoeveel er (in de eenheid van q) open overblijft als je `rest` uit p haalt, of null als p
   // het niet alleen kan. Wat open niet bederft (pasta, rijst) telt als 0: dan gewoon de oudste.
   // Rekent op een kopie: p zelf verandert niet.
@@ -801,7 +904,7 @@ export function afboeken(partijen, nodig, data, datum = vandaag()) {
             const nieuw = { id: nieuwId(), ingredient: p.ingredient, ...open,
               // Uit de vriezer (brood, een zak groente): de rest gaat terug de vriezer in.
               plek: p.plek === "vriezer" ? "vriezer" : b.open_plek,
-              ...(p.gekocht ? { gekocht: p.gekocht } : {}), ...(p.tht ? { tht: p.tht } : {}) };
+              ...(p.gekocht ? { gekocht: p.gekocht } : {}), ...(p.tht ? { tht: p.tht } : {}), ...(p.plan ? { plan: true } : {}) };
             naOpenen(nieuw, b, datum);
             lijst.push(nieuw);
           }
@@ -1050,15 +1153,20 @@ export function restenNaKoken(doc, data, kookId, datum, koelkast) {
   }
 }
 
-// Alles in de voorraad dat binnen een paar dagen op moet: [{p, ing, datum, dagen}], vroegste eerst.
-export function gauwOp(data, dagen = GAUW) {
+// Alles in de voorraad dat binnen een paar dagen op moet: [{p, ing, datum, dagen, voorVertrek?}],
+// vroegste eerst. In de aanloop van een vakantie: alles wat vóór vertrek op moet (bruikbaarTot);
+// `voorVertrek` = staat er alleen daardoor (anders nog niet gauw).
+export function gauwOp(data, dagen = null) {
+  const v = vakantieVan(data);
+  const grens = dagen ?? gauwDagen(data, v);
   return data.voorraad.ingredienten
     .map((p) => {
       const ing = data.ingredienten[p.ingredient];
-      const datum = opTegen(p, data);
-      return { p, ing, datum, dagen: datum ? dagenTot(datum) : null };
+      const datum = bruikbaarTot(p, data, v);
+      const gewoon = opTegen(p, data);
+      return { p, ing, datum, dagen: datum ? dagenTot(datum) : null, ...(datum !== gewoon && dagenTot(gewoon) > GAUW ? { voorVertrek: true } : {}) };
     })
-    .filter((x) => x.datum && x.dagen <= dagen)
+    .filter((x) => x.datum && x.dagen <= grens)
     .sort((a, b) => a.datum.localeCompare(b.datum));
 }
 
@@ -1066,20 +1174,92 @@ export function gauwOp(data, dagen = GAUW) {
 // (met hoeveelheid, geen zout/kruiden). `gauw` = gebruikt iets dat binnen 3 dagen op moet
 // (ook aangebroken verpakkingen).
 // Optioneel voor een aantal porties en een keuze (de receptpagina); anders het recept zoals het is.
-export function dekking(recept, data, porties = null, keuze = null) {
+// Met een latere `dag` (een vak in het weekplan) telt "gauw" vanaf die dag: wat dan al bedorven is
+// telt niet, wat binnen 3 dagen daarna op moet wel. Zonder dag (of vandaag): vanaf vandaag.
+// In het weekplan liggen er ook verpakkingen die het plan zelf koopt (`plan`): wat alleen daardoor
+// in huis is, staat in `gepland` (is er nu nog niet, maar kost niets extra), de rest in `ontbreekt`.
+export function dekking(recept, data, porties = null, keuze = null, dag = null) {
   let totaal = 0;
-  const ontbreekt = [], gauw = [];
+  const ontbreekt = [], gauw = [], gepland = [];
+  const ref = dag && dag > vandaag() ? dag : null;
+  const vanaf = ref ? dagenTot(ref) : 0;
+  const v = vakantieVan(data), grens = gauwDagen(data, v); // vóór een vakantie: wat vóór vertrek op moet
   const g = { recept: recept.id, ...(porties != null ? { porties } : {}), ...(keuze ? { keuze } : {}) };
   for (const x of benodigd([g], data, bewaardeOnderdelen(data)).values()) {
     if (x.ing.verwaarloosbaar || (!x.nodig.length && !x.aanwezig)) continue;
     totaal++;
     const partijen = partijenVan(data, x.slug);
     if (vergelijk(x.nodig, partijen, data).status === "kopen") ontbreekt.push(x.ing.naam);
-    const eerst = partijen.map((p) => ({ p, datum: opTegen(p, data) })).filter((y) => y.datum)
+    else if (partijen.some((p) => p.plan) && vergelijk(x.nodig, partijen.filter((p) => !p.plan), data).status === "kopen") gepland.push(x.ing.naam);
+    const eerst = partijen.map((p) => ({ p, datum: bruikbaarTot(p, data, v) })).filter((y) => y.datum && (!ref || y.datum >= ref))
       .sort((a, b) => a.datum.localeCompare(b.datum))[0];
-    if (eerst && dagenTot(eerst.datum) <= GAUW) gauw.push({ naam: x.ing.naam, datum: eerst.datum, open: !!eerst.p.geopend });
+    if (eerst && dagenTot(eerst.datum) - vanaf <= grens) {
+      gauw.push({ naam: x.ing.naam, datum: eerst.datum, open: !!eerst.p.geopend, ...(eerst.p.plan ? { rest: true } : {}) });
+    }
   }
-  return { totaal, ontbreekt, gauw };
+  return { totaal, ontbreekt, gauw, gepland };
+}
+
+// Uiterlijk wanneer je een gerecht moet koken (een gerecht van de kooklijst), of null als niets
+// haast heeft. Per ingrediënt de laatste dag waarop er nog genoeg van goed is: de partijen van laat
+// naar vroeg optellen tot het genoeg is; de datum van de laatste die je nodig hebt telt. Wat je nog
+// moet kopen telt als vandaag gekocht (bewaaradvies dicht; klopt precies zodra het gekocht is). Een
+// partij zonder hoeveelheid is genoeg; wat al over de datum is, telt als vandaag (zoals op de
+// boodschappenlijst). Elk gerecht apart: twee gerechten die dezelfde spinazie willen, zien die allebei.
+// Geeft {dag, naam (het ingrediënt dat de datum bepaalt)} of null.
+const ZONDER_DATUM = "9999-12-31";
+export function kookUiterlijk(g, data) {
+  const r = data.recepten[g.recept];
+  if (!r || zonderKoken(r, data)) return null;
+  const nu = kookDag(g); // vanaf wanneer je het kookt (meestal vandaag)
+  const v = vakantieVan(data); // wat tijdens een vakantie over de datum gaat, moet vóór vertrek op
+  let uit = null;
+  const gerecht = { recept: g.recept, porties: g.porties, ...(g.keuze ? { keuze: g.keuze } : {}) };
+  for (const x of benodigd([gerecht], data, bewaardeOnderdelen(data)).values()) {
+    if (x.ing.verwaarloosbaar || x.ing.altijd_in_huis || !x.nodig.length) continue;
+    // Kook je pas later (vanaf), dan is wat vóór die dag over de datum gaat er niet meer. Voor
+    // vandaag blijft het staan: wat al over de datum is, moet juist vandaag op.
+    const partijen = partijenVan(data, x.slug).filter((p) => !(nu > vandaag() && bruikbaarTot(p, data, v) < nu));
+    const datum = (p) => (p.koop ? bruikbaar(p.datum, data, v) : bruikbaarTot(p, data, v)) || ZONDER_DATUM;
+    let dag;
+    if (partijen.some((p) => p.hoeveelheid == null)) {
+      dag = partijen.filter((p) => p.hoeveelheid == null).map(datum).sort().at(-1);
+    } else {
+      const v = vergelijk(x.nodig, partijen, data);
+      const lijst = [...partijen, ...(v.status === "kopen"
+        ? v.rest.map((q) => ({ ...q, ingredient: x.slug, koop: true, datum: plusDagen(nu, bewaren(x.ing, data).dagen) })) : [])]
+        .sort((a, b) => datum(b).localeCompare(datum(a)));
+      dag = datum(lijst.at(-1));
+      for (let n = 1; n <= lijst.length; n++) {
+        if (vergelijk(x.nodig, lijst.slice(0, n), data).status === "kopen") continue;
+        dag = datum(lijst[n - 1]);
+        break;
+      }
+    }
+    if (!dag || dag === ZONDER_DATUM) continue;
+    if (dag < nu) dag = nu;
+    if (!uit || dag < uit.dag) uit = { dag, naam: x.ing.naam };
+  }
+  return uit;
+}
+
+// kookUiterlijk als tekst: {kort: "uiterlijk wo" of "geen haast", lang: voor de tooltip}. Alleen een
+// dag als die vóór of op `tot` valt (het eind van wat je plant); later = geen haast. Met een `vanaf`
+// na vandaag (een ruw weekplan voor later) staat die ervoor: "vanaf za, uiterlijk di".
+export function uiterlijkTekst(u, tot, vanaf = null) {
+  // vandaag, morgen, "wo" binnen een week, daarna "wo 16" (anders is "wo" dubbelzinnig).
+  const woord = (d) => {
+    const n = dagenTot(d), [wd, dag] = datumNl(d).split(" ");
+    return n <= 0 ? "vandaag" : n === 1 ? "morgen" : n < 7 ? wd : `${wd} ${dag}`;
+  };
+  const later = vanaf && vanaf > vandaag();
+  const begin = later ? `Op je kooklijst vanaf ${datumNl(vanaf)}. ` : "";
+  if (!u || u.dag > tot) {
+    return { kort: later ? `vanaf ${woord(vanaf)}` : "geen haast", lang: `${begin}Geen haast: wat erin gaat, blijft nog wel even goed` };
+  }
+  const n = dagenTot(u.dag);
+  return { kort: `${later ? `vanaf ${woord(vanaf)}, ` : ""}uiterlijk ${woord(u.dag)}`,
+    lang: `${begin}Kook uiterlijk ${n <= 1 ? woord(u.dag) : datumNl(u.dag)} (${u.naam.toLowerCase().replace(/\s*\(.*?\)/g, "")} blijft tot dan goed)` };
 }
 
 // De keuze (bv. het beleg) waarmee een gerecht gemaakt wordt: wat je zelf koos, anders de eerste
@@ -1116,6 +1296,7 @@ export function kiesKeuze(r, data, gevraagd = null) {
 // zelfgemaakt onderdeel: er staat een portie van klaar. {inHuis, gauw, koop: te koop (geen onderdeel)}
 export function optieInHuis(optie, data) {
   let inHuis = true, gauw = false, telt = false, koop = true;
+  const v = vakantieVan(data), grens = gauwDagen(data, v);
   for (const regel of optie.ingredienten || []) {
     if (regel.recept) {
       koop = false;
@@ -1130,7 +1311,7 @@ export function optieInHuis(optie, data) {
     telt = true;
     const partijen = partijenVan(data, k.slug);
     if (!partijen.length) inHuis = false;
-    if (partijen.some((p) => { const d = opTegen(p, data); return !!d && dagenTot(d) <= GAUW; })) gauw = true;
+    if (partijen.some((p) => { const d = bruikbaarTot(p, data, v); return !!d && dagenTot(d) <= grens; })) gauw = true;
   }
   return { inHuis: telt && inHuis, gauw: telt && inHuis && gauw, koop: telt && koop };
 }
@@ -1328,38 +1509,67 @@ export function restVoorstel(data, g, n, bezet = []) {
   const dagenMet = new Set([...bezet.map((s) => s.split("|")[0]), ...data.menu.gerechten
     .filter((x) => x.dag && x.id !== g.id && x.van !== g.id && basisId(data, x.recept) === basisId(data, g.recept)).map((x) => x.dag)]);
   const uit = [];
+  const reis = vakantieVan(data);
   for (let na = 1; na <= REST_DAGEN && uit.length < n; na++) {
     const dag = plusDagen(g.dag, na);
-    if (dag < vandaag() || dagenMet.has(dag)) continue;
+    if (dag < vandaag() || dagenMet.has(dag) || isWeg(data, dag, reis)) continue;
     const m = momenten.find((x) => !vol.has(vakSleutel(dag, x)) && !voorbij(dag, x));
     if (m) uit.push({ dag, moment: m });
   }
   return uit;
 }
 
-// Een kookbeurt in een kopie van de gegevens "uitvoeren": ingrediënten en gebruikte
-// onderdelen gaan uit de voorraad van de kopie, zodat het volgende gerecht ziet wat er over is.
+// Een kopie van de gegevens om in te plannen: het menu (alleen wat een recept heeft, of "elders")
+// en de voorraad mogen erin veranderen, de rest wordt gedeeld.
+function planKopie(data) {
+  return { ...data,
+    menu: { gerechten: data.menu.gerechten.filter((g) => g.elders || data.recepten[g.recept]) },
+    voorraad: { ingredienten: data.voorraad.ingredienten.map((p) => ({ ...p })),
+      porties: data.voorraad.porties.map((p) => ({ ...p })) } };
+}
+
+// Een kookbeurt in een kopie van de gegevens "uitvoeren" op zijn dag (zonder dag: vandaag):
+// ingrediënten en gebruikte onderdelen gaan uit de voorraad van de kopie, zodat het volgende
+// gerecht ziet wat er over is. Wat ontbreekt wordt eerst "gekocht" in hele verpakkingen
+// (koopInKopie): de rest van een aangebroken pak blijft dan in de kopie liggen, en een gerecht
+// een paar dagen later dat het opmaakt, krijgt daar punten voor (zoals voor alles wat gauw op moet).
 function kookInKopie(kopie, g) {
+  const dag = kookDag(g);
   const onderdelen = bewaardeOnderdelen(kopie);
   for (const x of benodigd([g], kopie, onderdelen).values()) {
     if (!x.nodig.length) continue;
+    koopInKopie(kopie, x, dag);
     const vanSoort = (p) => soortVan(kopie, p.ingredient) === x.slug;
     const partijen = kopie.voorraad.ingredienten.filter(vanSoort);
     if (!partijen.some((p) => p.hoeveelheid != null)) continue;
-    const af = afboeken(partijen, x.nodig, kopie);
+    const af = afboeken(partijen, x.nodig, kopie, dag);
     if (af.gelukt) kopie.voorraad.ingredienten = [...kopie.voorraad.ingredienten.filter((p) => !vanSoort(p)), ...af.partijen];
   }
   onderdelenAfnemen(kopie.voorraad.porties, onderdelen.gebruikt, kopie);
+}
+
+// Wat een gerecht in de kopie mist (x uit benodigd), kopen in de verpakkingen die je normaal zou
+// nemen (besteVerpakking), gekocht op `dag` en gemerkt met `plan`. Los gekocht (een ui, geen
+// verpakking bekend): niets, want dan koop je precies genoeg en blijft er niets over.
+function koopInKopie(kopie, x, dag) {
+  if (x.ing.verwaarloosbaar || x.ing.altijd_in_huis) return;
+  const v = vergelijk(x.nodig, partijenVan(kopie, x.slug), kopie);
+  if (v.status !== "kopen") return;
+  for (const pak of besteVerpakking(v.rest, x.slug, kopie) || []) {
+    kopie.voorraad.ingredienten.push({ id: nieuwId(), ingredient: pak.slug, plek: standaardPlek(ingVan(kopie, pak.slug), kopie),
+      hoeveelheid: pak.hoeveelheid, eenheid: pak.eenheid, gekocht: dag, plan: true });
+  }
 }
 
 // Hoe goed een gerecht nu past: één score voor de suggesties, het kiesvenster en het weekplan,
 // zodat een gerecht overal even hoog staat. Lang niet gegeten (tot 60 dagen), afwisseling deze week,
 // wat gauw op moet, wat in huis is, en (een duwtje) aanbiedingen.
 // ctx: {week: dezeWeek(), laatst: laatstGegeten(), dag?: wanneer je het eet, metVoorraad, cache?: Map}
+// Met een latere dag telt "gauw op" vanaf die dag (zie dekking).
 // Geeft {score, l: laatst gegeten, dek: dekking, ov: overlap, actie: aanbiedingen}.
 export function gerechtScore(r, data, ctx) {
   const l = ctx.laatst[r.id];
-  const dek = dekking(r, data);
+  const dek = dekking(r, data, null, null, ctx.dag ?? null);
   const ov = overlap(r, data, ctx.week);
   const dag = ctx.dag || vandaag();
   let score = Math.min(l ? -dagenTot(l.datum) : 60, 60) - 8 * ov.score;
@@ -1378,8 +1588,10 @@ export function eersteVrijVak(data, recept) {
   const momenten = MOMENTEN.map(([m]) => m).filter((m) => past.includes(m) && gepland.includes(m));
   const kies = momenten.length ? momenten : past.length ? past : ["diner"];
   const vol = new Set(data.menu.gerechten.filter((g) => g.dag).map((g) => vakSleutel(g.dag, g.elders ? g.moment : momentVan(g, data))));
+  const reis = vakantieVan(data);
   for (let n = 0; n < 14; n++) {
     const dag = plusDagen(vandaag(), n);
+    if (isWeg(data, dag, reis)) continue;
     const m = kies.find((x) => !vol.has(vakSleutel(dag, x)) && !voorbij(dag, x));
     if (m) return { dag, moment: m };
   }
@@ -1390,10 +1602,13 @@ export function eersteVrijVak(data, recept) {
 export function redenenVoor(r, laatst, dek, metVoorraad, dag, actie = []) {
   const uit = [laatst ? `Laatst gegeten ${geleden(laatst.datum)}` : "Nog niet gegeten"];
   const gauw = dek.gauw.filter((x) => dag <= x.datum);
-  if (gauw.length) uit.push(`Gebruikt ${gauw.map((x) => `${x.naam.toLowerCase()} (${x.open ? "open, " : ""}${houdbaar(x.datum)})`).join(", ")}`);
+  // `rest`: de rest van een verpakking die het plan eerder in de week aanbreekt.
+  if (gauw.length) uit.push(`Gebruikt ${gauw.map((x) => `${x.rest ? "de rest " : ""}${x.naam.toLowerCase()} (${x.open ? "open, " : ""}${houdbaar(x.datum)})`).join(", ")}`);
   if (metVoorraad && dek.totaal) {
-    const n = dek.ontbreekt.length;
-    uit.push(!n ? "Alles in huis" : n <= 3 ? `Nog kopen: ${dek.ontbreekt.join(", ").toLowerCase()}` : `Nog ${n} van ${dek.totaal} ingrediënten kopen`);
+    // Wat het plan zelf al koopt, is er nu nog niet: ook "nog kopen" (al kost het niets extra).
+    const mis = [...dek.ontbreekt, ...(dek.gepland || [])];
+    const n = mis.length;
+    uit.push(!n ? "Alles in huis" : n <= 3 ? `Nog kopen: ${mis.join(", ").toLowerCase()}` : `Nog ${n} van ${dek.totaal} ingrediënten kopen`);
   }
   if (actie.length) uit.push(actieReden(actie));
   return uit;
@@ -1487,12 +1702,16 @@ export function koopAdvies(data, lijst) {
 // opties: {begin, dagen, eters, momenten: welke vakken invullen, uitgesloten: Set recepten,
 //   vast: voorstellen die blijven staan (uit een vorige ronde; met aan: false = afgewezen,
 //   dat vak blijft dan leeg), ronde: 0, 1, 2… ("Opnieuw voorstellen" geeft een ander plan)}.
-// Geeft [{tid, recept, porties, dag, moment, keuze?, eten?, van?, uit?, redenen}]:
+// Geeft [{tid, recept, porties, dag, moment, keuze?, eten?, van?, uit?, menuId?, redenen}]:
 //   een kookbeurt (eten = porties bij die maaltijd), een rest daarvan (van = tid van de
-//   kookbeurt) of een bewaarde portie uit de koelkast (uit: "voorraad").
-// Werkwijze: eerst wat al gekookt in de koelkast ligt; dan per vak, in volgorde van de tijd,
-// het gerecht met de beste score (lang niet gegeten, afwisseling, wat gauw op moet, wat in
-// huis is); de porties die overblijven gaan naar volgende lunches/avondeten binnen 3 dagen.
+//   kookbeurt), een bewaarde portie uit de koelkast (uit: "voorraad"), of een gerecht dat al op
+//   je kooklijst stond (menuId = zijn id op het menu; het krijgt hier alleen een vak).
+// Werkwijze: eerst wat al gekookt in de koelkast ligt; dan wat al op je kooklijst staat (eerst
+// wat het eerst gekookt moet); dan per vak, in volgorde van de tijd, het gerecht met de beste score
+// (lang niet gegeten, afwisseling, wat gauw op moet, wat in huis is); de porties die overblijven
+// gaan naar volgende lunches/avondeten binnen 3 dagen. De voorraad wordt intussen "gekookt" op de
+// dag van elk gerecht (kookInKopie), met hele verpakkingen voor wat ontbreekt.
+// Een ruw weekplan (alleen welke gerechten, zonder dag) is dit plan zonder de vakken: zie weekplan.js.
 export function stelPlanVoor(data, opties = {}) {
   const { begin = vandaag(), dagen = 7, eters = 1, momenten = ["lunch", "diner"], vast = [], ronde = 0 } = opties;
   const uitgesloten = new Set(opties.uitgesloten || []);
@@ -1500,15 +1719,13 @@ export function stelPlanVoor(data, opties = {}) {
   const volgorde = MOMENTEN.map(([m]) => m).filter((m) => momenten.includes(m));
   // `alleen`: ["dag|moment", …] = alleen deze vakken invullen (na "Ik eet hier niet").
   const alleen = opties.alleen && new Set(opties.alleen);
+  const reis = vakantieVan(data); // dagen dat je weg bent, plant het niet
   const vakken = dagLijst.flatMap((dag) => volgorde.map((moment) => ({ dag, moment })))
-    .filter((v) => (!alleen || alleen.has(vakSleutel(v.dag, v.moment))) && !voorbij(v.dag, v.moment));
+    .filter((v) => (!alleen || alleen.has(vakSleutel(v.dag, v.moment))) && !voorbij(v.dag, v.moment) && !isWeg(data, v.dag, reis));
 
   // Werken op een kopie: het menu krijgt de voorstellen erbij, de voorraad raakt op.
   // "Elders" (geen recept) houdt alleen zijn vak bezet.
-  const kopie = { ...data,
-    menu: { gerechten: data.menu.gerechten.filter((g) => g.elders || data.recepten[g.recept]) },
-    voorraad: { ingredienten: data.voorraad.ingredienten.map((p) => ({ ...p })),
-      porties: data.voorraad.porties.map((p) => ({ ...p })) } };
+  const kopie = planKopie(data);
   const bezet = new Set();
   const gebruikt = new Set(); // basisrecepten die al op het menu of in dit plan staan
   const opDag = new Set(); // "dag|basisrecept": niet twee keer hetzelfde op één dag
@@ -1519,8 +1736,8 @@ export function stelPlanVoor(data, opties = {}) {
     if (g.dag) opDag.add(`${g.dag}|${basisId(data, g.recept)}`);
   };
   for (const g of kopie.menu.gerechten) neem(g);
-  // Wat al gepland is, gaat al van de voorraad af.
-  for (const g of teKoken(kopie)) kookInKopie(kopie, g);
+  // Wat al gepland is, gaat al van de voorraad af, in volgorde van de dag (de kooklijst: vandaag).
+  for (const g of teKoken(kopie).sort((a, b) => (a.dag || "").localeCompare(b.dag || ""))) kookInKopie(kopie, g);
   const uitVoorraadGepland = new Map();
   for (const g of kopie.menu.gerechten) {
     if (g.uit === "voorraad" && !g.gegeten) uitVoorraadGepland.set(g.recept, (uitVoorraadGepland.get(g.recept) || 0) + g.porties);
@@ -1531,17 +1748,37 @@ export function stelPlanVoor(data, opties = {}) {
   const tid = () => `${opties.sleutel || `v${ronde}`}-${++teller}`; // sleutel: uniek per aanroep
   // Vorige ronde: blijft staan. Afgewezen vakken (✗ = "hier eet ik niet") blijven leeg; het
   // gerecht zelf mag nog wel ergens anders ("Ander gerecht" sluit een gerecht uit).
+  // Een gerecht van de kooklijst (menuId) staat al op het menu en is hierboven al gekookt: niet
+  // nog eens koken of meetellen voor de afwisseling.
   for (const v of vast) {
     bezet.add(vakSleutel(v.dag, v.moment));
     if (v.aan !== false) {
       neem(v);
-      if (!v.van && !v.uit) kookInKopie(kopie, v);
+      if (!v.van && !v.uit && !v.menuId) kookInKopie(kopie, v);
       if (v.uit === "voorraad") uitVoorraadGepland.set(v.recept, (uitVoorraadGepland.get(v.recept) || 0) + v.porties);
-      kopie.menu.gerechten.push({ ...v, id: v.tid });
+      if (!v.menuId) kopie.menu.gerechten.push({ ...v, id: v.tid });
     }
     uit.push(v);
   }
   const vrij = (dag, moment) => !bezet.has(vakSleutel(dag, moment));
+  // De rest van kookbeurt `kook`: volgende vakken waar het gerecht bij past, binnen een paar dagen,
+  // niet twee keer op een dag.
+  const zetResten = (kook, r, keuze) => {
+    let rest = kook.porties - kook.eten;
+    const past = momentenVan(r, data);
+    const basis = basisId(data, r.id);
+    for (const v of vakken) {
+      if (rest <= 0) break;
+      const na = dagenTussen(kook.dag, v.dag);
+      if (na < 1 || na > REST_DAGEN || !past.includes(v.moment) || !vrij(v.dag, v.moment) || opDag.has(`${v.dag}|${basis}`)) continue;
+      const n = Math.min(eters, rest);
+      const g = { tid: tid(), recept: r.id, porties: n, dag: v.dag, moment: v.moment, van: kook.tid, ...(keuze ? { keuze } : {}), redenen: [] };
+      neem(g);
+      kopie.menu.gerechten.push({ ...g, id: g.tid });
+      uit.push(g);
+      rest -= n;
+    }
+  };
 
   // 1. Wat al gekookt in de koelkast ligt eerst opeten (de vriezer blijft staan).
   const inKoelkast = new Map();
@@ -1562,6 +1799,25 @@ export function stelPlanVoor(data, opties = {}) {
       uit.push(g);
       rest -= n;
     }
+  }
+
+  // 1b. Wat al op je kooklijst staat (zonder dag) krijgt eerst een vak, wat het eerst gekookt moet
+  // het eerst: anders plant het voorstel er nog eens zoveel eten bij.
+  const alIn = new Set(vast.map((v) => v.menuId).filter(Boolean));
+  const lijst = kookLijst(data).filter((g) => !alIn.has(g.id))
+    .map((g) => ({ g, uiterlijk: kookUiterlijk(g, data)?.dag || ZONDER_DATUM }))
+    .sort((a, b) => a.uiterlijk.localeCompare(b.uiterlijk));
+  for (const { g } of lijst) {
+    const r = data.recepten[g.recept];
+    const past = momentenVan(r, data);
+    const vak = vakken.find((v) => past.includes(v.moment) && vrij(v.dag, v.moment) && !(g.vanaf > v.dag)
+      && !opDag.has(`${v.dag}|${basisId(data, r.id)}`));
+    if (!vak) continue;
+    const kook = { tid: tid(), menuId: g.id, recept: g.recept, porties: g.porties, eten: Math.min(eters, g.porties),
+      dag: vak.dag, moment: vak.moment, ...(g.keuze ? { keuze: g.keuze } : {}), redenen: ["Staat al op je kooklijst"] };
+    neem(kook);
+    uit.push(kook);
+    if (r.porties && !zonderKoken(r, data)) zetResten(kook, r, g.keuze);
   }
 
   // 2. Per vak het beste gerecht kiezen, en de rest ervan verdelen.
@@ -1592,20 +1848,165 @@ export function stelPlanVoor(data, opties = {}) {
     kopie.menu.gerechten.push({ ...kook, id: kook.tid });
     kookInKopie(kopie, kook);
     uit.push(kook);
-    // De rest: volgende vakken waar het gerecht bij past, binnen een paar dagen, niet twee keer op een dag.
-    let rest = porties - kook.eten;
-    const past = momentenVan(r, data);
-    for (const v of vakken) {
-      if (rest <= 0) break;
-      const na = dagenTussen(vak.dag, v.dag);
-      if (na < 1 || na > REST_DAGEN || !past.includes(v.moment) || !vrij(v.dag, v.moment) || opDag.has(`${v.dag}|${r.id}`)) continue;
-      const n = Math.min(eters, rest);
-      const g = { tid: tid(), recept: r.id, porties: n, dag: v.dag, moment: v.moment, van: kook.tid, ...(keuze ? { keuze } : {}), redenen: [] };
-      neem(g);
-      kopie.menu.gerechten.push({ ...g, id: g.tid });
-      uit.push(g);
-      rest -= n;
-    }
+    zetResten(kook, r, keuze);
   }
   return uit.sort((a, b) => a.dag.localeCompare(b.dag) || MOMENT_RANG[a.moment] - MOMENT_RANG[b.moment]);
+}
+
+// ---- Recept-ideeën ----
+// Wat dreigt weg te gaan: de voorraad na het plan (de geplande gerechten in volgorde gekookt, met
+// hele verpakkingen gekocht, zoals in het weekplan) die vóór `tot` over de datum gaat
+// (bruikbaarTot: vóór een vakantie telt de laatste dag thuis). Niet: wat zonder hoeveelheid "in huis"
+// is (kruiden, olie), de vriezer, en zout en water (verwaarloosbaar, altijd_in_huis); net als "Gauw
+// op" ook wat je tussendoor eet (een "hooguit"-hoeveelheid). Met `extra` (een weekplan-voorstel) erbij gekookt
+// is dit "Dit plan laat liggen". [{slug (soort), ing, partijen, datum (vroegste), open, rest (alleen
+// wat het plan zelf kocht)}], vroegste eerst.
+const IDEE_DAGEN = 7; // zonder `tot`: de komende week
+export function dreigtWeg(data, { extra = [], tot = null } = {}) {
+  const kopie = planKopie(data);
+  kopie.menu.gerechten.push(...extra);
+  for (const g of teKoken(kopie).sort((a, b) => kookDag(a).localeCompare(kookDag(b)))) kookInKopie(kopie, g);
+  const v = vakantieVan(data);
+  const grens = tot || plusDagen(vandaag(), IDEE_DAGEN - 1);
+  const per = new Map();
+  for (const p of kopie.voorraad.ingredienten) {
+    if (p.hoeveelheid == null || p.hoeveelheid <= 1e-9 || p.plek === "vriezer") continue;
+    const s = soortVan(data, p.ingredient);
+    const ing = ingVan(data, s);
+    if (!ing || ing.verwaarloosbaar || ing.altijd_in_huis) continue;
+    const datum = bruikbaarTot(p, data, v);
+    if (!datum || datum > grens) continue;
+    const x = per.get(s) || { slug: s, ing, partijen: [], datum };
+    x.partijen.push(p);
+    if (datum < x.datum) x.datum = datum;
+    per.set(s, x);
+  }
+  return [...per.values()]
+    .map((x) => ({ ...x, open: x.partijen.some((p) => p.geopend), rest: x.partijen.every((p) => p.plan) }))
+    .sort((a, b) => a.datum.localeCompare(b.datum) || a.ing.naam.localeCompare(b.ing.naam, "nl"));
+}
+
+// Wat je recepten samen gebruiken: per recept (en per keuze-optie) de soorten; per soort de
+// recepten, maaltijden en keukens waarin het voorkomt. Eén keer per stand van recepten en
+// ingrediënten.
+const indexCache = new WeakMap();
+function receptIndex(data) {
+  const oud = indexCache.get(data.recepten);
+  if (oud && oud.ingredienten === data.ingredienten) return oud;
+  const sets = [], perSoort = new Map();
+  for (const r of Object.values(data.recepten)) {
+    const opties = r.keuzes && !r.keuzes.vrij_kiezen ? r.keuzes.opties.map((o) => o.id) : [undefined];
+    const momenten = momentenVan(r, data), keukens = r.tags?.keuken || [];
+    for (const keuze of opties) {
+      const soorten = new Set([...benodigd([{ recept: r.id, ...(keuze ? { keuze } : {}) }], data).values()]
+        .filter((x) => x.ing && !x.ing.verwaarloosbaar && !x.ing.altijd_in_huis).map((x) => x.slug));
+      const nr = sets.length;
+      sets.push({ r, soorten });
+      for (const s of soorten) {
+        const y = perSoort.get(s) || { sets: new Set(), momenten: new Set(), keukens: new Set() };
+        y.sets.add(nr);
+        momenten.forEach((m) => y.momenten.add(m));
+        keukens.forEach((k) => y.keukens.add(k));
+        perSoort.set(s, y);
+      }
+    }
+  }
+  const x = { ingredienten: data.ingredienten, sets, perSoort };
+  indexCache.set(data.recepten, x);
+  return x;
+}
+
+// Ideeën: groepjes van 2 tot 4 dingen die weg dreigen te gaan (de IDEE_MAX vroegste) die samen in
+// één gerecht meer opmaken, en die je nog in geen recept samen hebt. Zinnig (algemene regels uit je
+// eigen recepten, niets per ingrediënt ingesteld):
+// - geen recept (of keuze) heeft ze al allemaal: dan is dat recept het antwoord;
+// - er is een maaltijd waar ze allemaal bij passen (volgens de recepten waar ze in zitten; iets in
+//   geen enkel recept telt hier niet mee): geen aardbeien van het ontbijt bij kip van het avondeten;
+// - hooguit één basis (rol koolhydraat), en minstens één echt gerecht-ingrediënt (niet alleen
+//   kruiden, smaakmakers, vet).
+// Label: "samen" = elk tweetal zit al samen in een recept; "keuken" = ze komen allemaal voor in
+// één keuken (tags.keuken); anders "avontuurlijk". Volgorde: label, dan meer dingen, dan wat het
+// eerst op moet. Hooguit IDEE_AANTAL, hooguit één avontuurlijk, en twee ideeën delen hooguit één ding.
+// [{items, label, keuken?, momenten, erbij: {basis, eiwit, groente, smaak: [namen]}, lijkt: [{r, n}]}]
+const IDEE_MAX = 12, IDEE_AANTAL = 3;
+// Een gerecht draagt op groente, fruit, eiwit of een basis; kaas, kruiden en sauzen alleen maken er geen.
+const DRAGER_ROL = new Set(["groente", "fruit", "eiwitbron", "peulvrucht", "koolhydraat"]);
+const ROL_VAK = { koolhydraat: "basis", eiwitbron: "eiwit", peulvrucht: "eiwit", zuivel: "eiwit", groente: "groente",
+  smaakmaker: "smaak", kruid: "smaak" };
+export function receptIdeeen(data, weg = dreigtWeg(data)) {
+  const { sets, perSoort } = receptIndex(data);
+  const kand = weg.slice(0, IDEE_MAX);
+  const samen = (a, b) => { const x = perSoort.get(a)?.sets, y = perSoort.get(b)?.sets; return !!x && !!y && [...x].some((n) => y.has(n)); };
+  const gevonden = [];
+  const toets = (groep) => {
+    const slugs = groep.map((x) => x.slug);
+    if (sets.some(({ soorten }) => slugs.every((s) => soorten.has(s)))) return;
+    const rollen = groep.map((x) => x.ing.rol);
+    if (rollen.filter((r) => r === "koolhydraat").length > 1 || !rollen.some((r) => DRAGER_ROL.has(r))) return;
+    let momenten = null;
+    for (const s of slugs) {
+      const m = perSoort.get(s)?.momenten;
+      if (!m?.size) continue;
+      momenten = momenten ? new Set([...momenten].filter((x) => m.has(x))) : new Set(m);
+    }
+    if (momenten && !momenten.size) return;
+    let label = "avontuurlijk", keuken = null;
+    if (slugs.every((a, i) => slugs.slice(i + 1).every((b) => samen(a, b)))) label = "samen";
+    else {
+      let k = null;
+      for (const s of slugs) {
+        const y = perSoort.get(s)?.keukens || new Set();
+        k = k ? new Set([...k].filter((x) => y.has(x))) : new Set(y);
+      }
+      if (k.size) { label = "keuken"; keuken = [...k][0]; }
+    }
+    gevonden.push({ items: groep, label, keuken, momenten: momenten ? MOMENTEN.map(([m]) => m).filter((m) => momenten.has(m)) : [] });
+  };
+  const zoek = (start, groep) => {
+    if (groep.length >= 2) toets(groep);
+    if (groep.length === 4) return;
+    for (let i = start; i < kand.length; i++) zoek(i + 1, [...groep, kand[i]]);
+  };
+  zoek(0, []);
+  const RANG = { samen: 0, keuken: 1, avontuurlijk: 2 };
+  const haast = (g) => g.items.reduce((s, x) => s + Math.max(0, IDEE_DAGEN - dagenTot(x.datum)), 0);
+  gevonden.sort((a, b) => RANG[a.label] - RANG[b.label] || b.items.length - a.items.length || haast(b) - haast(a));
+  const uit = [];
+  for (const g of gevonden) {
+    if (uit.length >= IDEE_AANTAL) break;
+    if (g.label === "avontuurlijk" && uit.some((x) => x.label === "avontuurlijk")) continue;
+    if (uit.some((x) => x.items.filter((i) => g.items.includes(i)).length > 1)) continue;
+    uit.push(g);
+  }
+  return uit.map((g) => ({ ...g, erbij: erbijInHuis(data, g, samen), lijkt: lijktOp(data, g, sets) }));
+}
+
+// Wat er verder in huis is om er een maaltijd van te maken, per vak dat het groepje nog mist (basis,
+// eiwit, groente; smaak altijd): eerst wat in je recepten met deze dingen samen gaat. Namen, hooguit 3.
+function erbijInHuis(data, g, samen) {
+  const groep = new Set(g.items.map((x) => x.slug));
+  const heeft = new Set(g.items.map((x) => ROL_VAK[x.ing.rol]));
+  const per = { basis: [], eiwit: [], groente: [], smaak: [] };
+  const gezien = new Set();
+  for (const p of data.voorraad.ingredienten) {
+    const s = soortVan(data, p.ingredient);
+    const ing = ingVan(data, s);
+    const vak = ROL_VAK[ing?.rol];
+    if (!vak || groep.has(s) || gezien.has(s) || ing.verwaarloosbaar || ing.altijd_in_huis || (heeft.has(vak) && vak !== "smaak")) continue;
+    gezien.add(s);
+    per[vak].push({ naam: ing.naam, n: g.items.filter((x) => samen(x.slug, s)).length });
+  }
+  return Object.fromEntries(Object.entries(per).map(([vak, xs]) =>
+    [vak, xs.sort((a, b) => b.n - a.n || a.naam.localeCompare(b.naam, "nl")).slice(0, 3).map((x) => x.naam)]));
+}
+
+// Je recepten die het meest van het groepje gebruiken (minstens 1): [{r, n}], hooguit 3.
+function lijktOp(data, g, sets) {
+  const beste = new Map();
+  for (const { r, soorten } of sets) {
+    const basis = data.recepten[r.variant_van] || r;
+    const n = g.items.filter((x) => soorten.has(x.slug)).length;
+    if (n && !(beste.get(basis.id)?.n >= n)) beste.set(basis.id, { r: basis, n });
+  }
+  return [...beste.values()].sort((a, b) => b.n - a.n || a.r.titel.localeCompare(b.r.titel, "nl")).slice(0, 3);
 }

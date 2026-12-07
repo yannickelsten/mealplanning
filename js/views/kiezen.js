@@ -1,7 +1,7 @@
 // "Kies een gerecht" voor één vak van het weekrooster, en "Wanneer?" om een recept in te plannen.
 // Beide vensters kiezen alleen; wat er dan op het menu komt, regelt de aanroeper (menu.js).
-import { MOMENTEN, MOMENT_NAAM, bewaardPerGerecht, dezeWeek, eersteVrijVak, gerechtScore, laatstGegeten, momentVan,
-  momentenVan, redenenVoor, restKandidaten } from "../planning.js";
+import { MOMENTEN, MOMENT_NAAM, bewaardPerGerecht, dezeWeek, eersteVrijVak, gerechtScore, isWeg, kookDag, kookLijst, kookUiterlijk, laatstGegeten,
+  momentVan, momentenVan, planDagen, redenenVoor, restKandidaten, uiterlijkTekst, vakantieVan } from "../planning.js";
 import { datumNl, esc, nl, plusDagen, vandaag, weekdag } from "../util.js";
 import { ikoon } from "../iconen.js";
 
@@ -18,9 +18,10 @@ function venster(html) {
 }
 
 // Kiesvenster voor vak (dag, moment). `kies({soort, id})` met soort "r" (recept koken), "v" (een
-// bewaarde portie opeten), "k" (rest van een kookbeurt op het menu) of "elders".
-// Bovenaan wat het meest voor de hand ligt: resten, wat klaarstaat, en voorstellen met redenen
-// (dezelfde score als de suggesties en het weekplan). Daaronder alles, met zoeken.
+// bewaarde portie opeten), "k" (rest van een kookbeurt op het menu), "m" (een gerecht van je
+// kooklijst krijgt dit vak; id = zijn id op het menu) of "elders".
+// Bovenaan wat het meest voor de hand ligt: je kooklijst, resten, wat klaarstaat, en voorstellen met
+// redenen (dezelfde score als de suggesties en het weekplan). Daaronder alles, met zoeken.
 export function kiesGerecht(data, dag, moment, kies) {
   const resten = restKandidaten(data, dag, moment);
   // Wat klaarstaat, per recept (zoals bewaard: een variant blijft een variant).
@@ -31,6 +32,9 @@ export function kiesGerecht(data, dag, moment, kies) {
     x[p.plek] += p.aantal;
   }
   const alKlaar = bewaardPerGerecht(data); // per basisrecept: die hoef je niet voor te stellen
+  // Je kooklijst (wat het eerst gekookt moet eerst), met hoe lang het nog kan wachten.
+  const kooklijst = kookLijst(data).map((g) => ({ g, u: kookUiterlijk(g, data) }))
+    .sort((a, b) => (a.u?.dag || "9").localeCompare(b.u?.dag || "9"));
   const onderdeel = new Set(data.categorieen.filter((c) => c.onderdeel).map((c) => c.id));
   const past = (r) => momentenVan(r, data).includes(moment);
   // Voorgesteld: gerechten die bij dit moment passen, nog niet op het menu, beste score eerst.
@@ -66,7 +70,10 @@ export function kiesGerecht(data, dag, moment, kies) {
       .sort((a, b) => a.titel.localeCompare(b.titel, "nl") || (a.variant_van ? 1 : -1));
     const perCategorie = data.categorieen.map((c) => blok(c.naam, lijst.filter((r) => r.categorie === c.id)
       .map((r) => item(`r:${r.id}`, receptNaam(r), past(r) ? "" : `past normaal bij ${momentenVan(r, data).map((m) => MOMENT_NAAM[m].toLowerCase()).join(", ") || "geen maaltijd"}`))));
-    inhoud.innerHTML = (z ? "" : blok("Rest van wat je kookt", resten.map((k) => item(`k:${k.id}`, data.recepten[k.recept].titel,
+    inhoud.innerHTML = (z ? "" : blok("Van je kooklijst", kooklijst.filter(({ g }) => alles || past(data.recepten[g.recept]))
+        .map(({ g, u }) => item(`m:${g.id}`, receptNaam(data.recepten[g.recept]),
+          `${nl(g.porties, 1)} ${g.porties === 1 ? "portie" : "porties"} · ${uiterlijkTekst(u, plusDagen(kookDag(g), planDagen(data) - 1), g.vanaf).kort}`)))
+      + blok("Rest van wat je kookt", resten.map((k) => item(`k:${k.id}`, data.recepten[k.recept].titel,
         `gekookt ${weekdag(k.dag).toLowerCase()} ${MOMENT_NAAM[momentVan(k, data)].toLowerCase()}`)))
       + blok("Klaar in de koelkast of vriezer", bewaard().map((id) => item(`v:${id}`, data.recepten[id].titel,
         [bewaardPer[id].koelkast && `${nl(bewaardPer[id].koelkast, 1)} in de koelkast`, bewaardPer[id].vriezer && `${nl(bewaardPer[id].vriezer, 1)} in de vriezer`].filter(Boolean).join(", "))))
@@ -91,28 +98,33 @@ export function kiesGerecht(data, dag, moment, kies) {
 }
 
 // "Wanneer?": dag en moment voor een recept, met het eerste vrije vak dat bij het recept past al
-// gekozen. `kies({dag, moment})`.
+// gekozen; of "Deze week, nog geen dag" (de kooklijst), al gekozen als je ruw plant.
+// `kies({dag, moment})`, met dag en moment null voor de kooklijst.
 export function wanneer(data, recept, kies) {
   const vak = eersteVrijVak(data, recept);
   const dagen = Array.from({ length: 14 }, (_, n) => plusDagen(vandaag(), n));
   const past = momentenVan(recept, data);
+  const ruw = data.instellingen.planner?.ruw !== false;
+  const reis = vakantieVan(data);
   const dlg = venster(`<form novalidate>
     <h2 class="dl-kop">Wanneer?</h2>
     <p class="dl-titel">${esc(receptNaam(recept))}</p>
     <div class="twee">
-      <label class="veld"><span>Dag</span><select name="dag">${dagen.map((d) =>
-        `<option value="${d}" ${d === vak.dag ? "selected" : ""}>${esc(datumNl(d))}${d === vandaag() ? " (vandaag)" : ""}</option>`).join("")}</select></label>
-      <label class="veld"><span>Maaltijd</span><select name="moment">${MOMENTEN.map(([m, naam]) =>
+      <label class="veld"><span>Dag</span><select name="dag"><option value="" ${ruw ? "selected" : ""}>Deze week, nog geen dag</option>${dagen.map((d) =>
+        `<option value="${d}" ${!ruw && d === vak.dag ? "selected" : ""}>${esc(datumNl(d))}${d === vandaag() ? " (vandaag)" : ""}${isWeg(data, d, reis) ? " (weg)" : ""}</option>`).join("")}</select></label>
+      <label class="veld"><span>Maaltijd</span><select name="moment" ${ruw ? "disabled" : ""}>${MOMENTEN.map(([m, naam]) =>
         `<option value="${m}" ${m === vak.moment ? "selected" : ""}>${naam}${past.length && !past.includes(m) ? " (past normaal niet)" : ""}</option>`).join("")}</select></label>
     </div>
     <div class="knoppen"><button class="knop primair" type="submit">${ikoon("calendar-plus")}Op het menu</button>
       <button class="knop" type="button" data-annuleer>Annuleren</button></div>
   </form>`);
   const form = dlg.querySelector("form");
+  // Zonder dag hoort er ook geen maaltijd bij.
+  form.dag.addEventListener("change", () => { form.moment.disabled = !form.dag.value; });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     dlg.close();
-    kies({ dag: form.dag.value, moment: form.moment.value });
+    kies(form.dag.value ? { dag: form.dag.value, moment: form.moment.value } : { dag: null, moment: null });
   });
   dlg.showModal();
   form.querySelector("[type=submit]").focus();
