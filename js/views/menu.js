@@ -10,6 +10,7 @@ import { huidigVoorstel, koppelVoorstel, planDialoog, ruwVoorstel, stelVoorIn, v
 import { kiesGerecht, wanneer } from "./kiezen.js";
 import { ideeVenster } from "./ideeen.js";
 import { ikoon } from "../iconen.js";
+import { bordje, bordjeSvg } from "../bordje.js";
 
 // Keuzes blijven bewaard zolang de pagina open is.
 const f = { sortering: "aanbevolen", categorie: "alle", vegetarisch: false, aantal: 9, week: null, alleMomenten: false };
@@ -90,8 +91,11 @@ function tegelMeta(g, data, gerechten) {
   const zet = (ik, kort, lang) => { html.push(`${ik ? ikoon(ik) : ""}${esc(kort)}`); tekst.push(lang); };
   let let_op = "";
   if (g.uit === "voorraad") {
-    const nogBewaard = data.voorraad.porties.some((p) => p.recept === g.recept);
-    zet("refrigerator", g.porties !== 1 ? `${g.porties}` : "", nogBewaard ? "uit de koelkast/vriezer" : "uit de voorraad");
+    const plekken = data.voorraad.porties.filter((p) => p.recept === g.recept).map((p) => p.plek);
+    const plek = plekken.includes("koelkast") ? "koelkast" : plekken.length ? "vriezer" : null;
+    zet(plek === "vriezer" ? "snowflake" : "refrigerator", `uit ${plek || "voorraad"}${g.porties !== 1 ? ` · ${g.porties}` : ""}`,
+      plek ? `uit de ${plek}` : "uit de voorraad");
+    const nogBewaard = !!plek;
     if (!nogBewaard) let_op = "er ligt niets meer bewaard";
   } else if (g.van) {
     const kook = gerechten.find((x) => x.id === g.van);
@@ -382,7 +386,7 @@ function kortGeleden(iso) {
 }
 
 // Suggestie: titel, en waarom in kleine labels met een icoon (de hele zin staat in de tooltip).
-function suggestieKaart(i, opMenu, metVoorraad) {
+function suggestieKaart(i, opMenu, metVoorraad, data) {
   const { r, dek } = i;
   const label = (ik, tekst, uitleg, klasse = "") => `<span class="rk-label${klasse ? ` ${klasse}` : ""}" title="${esc(uitleg)}">${ikoon(ik)}${esc(tekst)}</span>`;
   const labels = [];
@@ -407,7 +411,8 @@ function suggestieKaart(i, opMenu, metVoorraad) {
   if (kort.length) labels.push(label("badge-percent", `−${kort[0].procent}%`, kort.map((x) => `${x.naam} −${x.procent}% (${x.uitleg})`).join("\n"), "actie"));
   if (i.ov.meest && i.ov.meest[1] >= 2) labels.push(label("refresh-cw", `${i.ov.meest[1]}× ${i.ov.meest[0]}`, `Deze week al ${i.ov.meest[1]}× ${i.ov.meest[0]}`, "zacht"));
   const al = opMenu.has(r.id);
-  return `<div class="receptkaart suggestie">
+  return `<div class="receptkaart suggestie met-bordje">
+    ${bordjeSvg(bordje(r, data), 46)}
     <a class="rk-titel" href="#/recept/${esc(r.id)}">${esc(r.titel)}</a>
     ${r.ondertitel ? `<span class="rk-onder">${esc(r.ondertitel)}</span>` : ""}
     <span class="rk-labels">${labels.join("")}</span>
@@ -431,7 +436,7 @@ function klaarRegels(data) {
     const xs = [...per.values()].filter((x) => x.plek === plek);
     return xs.length ? `<div class="klaar-rij"><span class="klaar-plek ${plek}" title="${plek === "koelkast" ? "Koelkast" : "Vriezer"}">${ikoon(plek === "koelkast" ? "refrigerator" : "snowflake")}</span>
       ${xs.map((x) => `<button type="button" class="chip${x.oud ? " oud" : ""}" data-klaar="${esc(x.recept)}" data-plek="${plek}"
-        title="${x.oud ? "Ligt er al een tijdje: eerst opeten" : "Gegeten, verplaatsen of weggooien"}">${esc(data.recepten[x.recept].titel)} · ${nl(x.aantal, 1)}</button>`).join("")}</div>` : "";
+        title="${x.oud ? "Ligt er al een tijdje: eerst opeten" : "Gegeten, verplaatsen of weggooien"}">${esc(data.recepten[x.recept].titel)} <span class="chip-n">${nl(x.aantal, 1)}</span></button>`).join("")}</div>` : "";
   }).join("");
 }
 
@@ -653,7 +658,7 @@ export function menu(main, data, sortering) {
         ${esc(gauw.slice(0, 4).map((x) => (x.ing?.naam || x.p.ingredient).toLowerCase().replace(/\s*\(.*?\)/g, "")).join(", "))}${gauw.length > 4 ? ` +${gauw.length - 4}` : ""}</span>
         ${f.sortering !== "voorraad" ? `<button class="chip" data-gauw>Recepten hiermee</button>` : ""}
         <button class="chip" data-idee title="Wat weg dreigt te gaan en nog in geen recept samen zit: een idee om met Claude uit te werken">${ikoon("lightbulb")}Recept-idee</button></p>` : ""}
-      ${items.length ? `<div class="raster">${items.slice(0, f.aantal).map((i) => suggestieKaart(i, opMenu, metVoorraad)).join("")}</div>
+      ${items.length ? `<div class="raster">${items.slice(0, f.aantal).map((i) => suggestieKaart(i, opMenu, metVoorraad, data)).join("")}</div>
         ${items.length > f.aantal ? `<p><button class="chip leeg" data-meer>Meer</button></p>` : ""}`
         : `<p class="leeg-tekst">${f.sortering === "favorieten"
           ? "Nog geen favorieten: wat je vaker eet, komt hier vanzelf."

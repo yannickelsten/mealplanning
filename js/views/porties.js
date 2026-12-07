@@ -18,14 +18,14 @@ function aantalTekst(data, p) {
   return `${breuk(p.aantal)} ${p.aantal === 1 ? "portie" : "porties"}`;
 }
 
-// Hoe lang al bewaard, kort ("3 d"); de hele zin in de tooltip.
+// Hoe lang al bewaard ("3 dagen"); de hele zin in de tooltip.
 function leeftijd(p) {
   const s = portieStatus(p);
   const lang = p.plek === "koelkast"
     ? (s.oud ? `al ${duur(s.dagen)} in de koelkast: op of weg?` : s.dagen ? `${duur(s.dagen)} in de koelkast` : "vandaag in de koelkast")
     : (s.oud ? `al ${duur(s.dagen)} in de vriezer` : s.dagen ? `${duur(s.dagen)} in de vriezer` : "vandaag ingevroren");
-  const kort = s.dagen ? duur(s.dagen).replace(/ dagen?$/, " d").replace(/ weken$/, " wk").replace(/ maanden$/, " mnd") : "vandaag";
-  return `<span class="badge${s.oud ? " waarsch" : ""}" title="${esc(lang)}">${ikoon(p.plek === "vriezer" ? "snowflake" : "refrigerator")}${esc(kort)}</span>`;
+  const kort = s.dagen ? duur(s.dagen) : "vandaag";
+  return `<span class="vers${s.oud ? " waarsch" : ""}" title="${esc(lang)}">${esc(kort)}</span>`;
 }
 
 // Aantal bewaarde porties op een plek als tekst: "3 porties".

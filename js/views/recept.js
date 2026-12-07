@@ -4,6 +4,7 @@ import { MOMENT_NAAM, dekking, keuzeNamen, kiesKeuze, kookbeurtOpMenu, momentVan
 import { gegeten, gekookt } from "./gekookt.js";
 import { inplannen } from "./menu.js";
 import { ikoon } from "../iconen.js";
+import { bordje, bordjeLegenda, bordjeSvg } from "../bordje.js";
 
 // Gekozen porties en keuze per recept, zolang de pagina open is (ook gebruikt door de kookstand).
 // Keuzes "naar voorraad": leeg tot je zelf kiest; dan volgt het wat in huis is. "Vrij kiezen"
@@ -53,7 +54,7 @@ function regelHtml(regel, data, factor, attrs = "") {
 }
 
 function cijfer(label, waarde) {
-  return `<span class="cijfer"><small>${label}</small> <b>${waarde}</b></span>`;
+  return `<span class="cijfer"><b>${waarde}</b> <small>${label}</small></span>`;
 }
 
 export function recept(main, data, id) {
@@ -86,6 +87,7 @@ export function recept(main, data, id) {
   const gepland = data.menu.gerechten.filter((g) => g.recept === id && !g.gegeten && g.dag).sort((a, b) => a.dag.localeCompare(b.dag))[0];
   // Wat je ervan in huis hebt, voor dit aantal porties (alleen als je een voorraad bijhoudt).
   const dek = data.voorraad.ingredienten.length ? dekking(r, data, s.porties, keuze) : null;
+  const delen = bordje(r, data, keuze);
   const inHuis = !dek || !dek.totaal ? ""
     : `<p class="in-huis">${dek.ontbreekt.length ? `<b>${ikoon("shopping-cart")}Nog kopen:</b> ${esc(dek.ontbreekt.slice(0, 4).join(", ").toLowerCase())}${
       dek.ontbreekt.length > 4 ? ` en nog ${dek.ontbreekt.length - 4}` : ""}` : `<span class="goed">${ikoon("check")}Alles in huis</span>`}${
@@ -105,21 +107,24 @@ export function recept(main, data, id) {
     </div>
     <article class="kaart">
       <header class="kaart-kop">
-        ${recent ? `<span class="badge nieuw" title="${esc(r.wijzigingen.at(-1).wat)}">${recent}</span>` : ""}
-        <h1 class="titel">${esc(r.titel)}</h1>
-        ${r.ondertitel ? `<p class="ondertitel">${esc(r.ondertitel)}</p>` : ""}
+        <div>
+          ${recent ? `<span class="badge nieuw" title="${esc(r.wijzigingen.at(-1).wat)}">${recent}</span>` : ""}
+          <h1 class="titel">${esc(r.titel)}</h1>
+          ${r.ondertitel ? `<p class="ondertitel">${esc(r.ondertitel)}</p>` : ""}
+        </div>
+        ${delen ? `<div class="kop-bordje">${bordjeSvg(delen, 84, "groot")}${bordjeLegenda(delen)}</div>` : ""}
       </header>
       ${varianten.length > 1 ? `<nav class="tabs">${varianten.map((v) =>
         `<a class="tab${v.id === r.id ? " aan" : ""}" href="#/recept/${esc(v.id)}">${esc(v.id === basisId ? "Origineel" : v.ondertitel || v.titel)}</a>`).join("")}</nav>` : ""}
       <section class="cijfers">
         <div class="blok"><span class="label">Totaal gerecht</span>
-          ${cijfer("KCAL", nl(t.kcal * factor))}${cijfer("EIWIT", `${nl(t.eiwit * factor)}g`)}</div>
+          ${cijfer("kcal", nl(t.kcal * factor))}${cijfer("eiwit", `${nl(t.eiwit * factor)}g`)}</div>
         ${r.porties || r.opbrengst_g ? (() => {
           const d = r.porties ? basis : r.opbrengst_g / 100;
           const dec = r.porties ? 0 : 1;
           return `<div class="blok"><span class="label">${r.porties ? "Per portie" : `Per 100 g · opbrengst ±${nl(r.opbrengst_g * factor)} g`}</span>
-          ${cijfer("KCAL", nl(t.kcal / d))}${cijfer("EIWIT", `${nl(t.eiwit / d, dec)}g`)}
-          ${cijfer("VET", `${nl(t.vet / d, dec)}g`)}${cijfer("KH", `${nl(t.koolhydraten / d, dec)}g`)}</div>`;
+          ${cijfer("kcal", nl(t.kcal / d))}${cijfer("eiwit", `${nl(t.eiwit / d, dec)}g`)}
+          ${cijfer("vet", `${nl(t.vet / d, dec)}g`)}${cijfer("koolhydraten", `${nl(t.koolhydraten / d, dec)}g`)}</div>`;
         })() : ""}
         <div class="blok porties">
           <button class="stapper" data-d="-1" aria-label="Minder">−</button>

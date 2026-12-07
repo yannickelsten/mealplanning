@@ -4,6 +4,7 @@ import { MOMENTEN, MOMENT_NAAM, bewaardPerGerecht, dezeWeek, eersteVrijVak, gere
   momentVan, momentenVan, planDagen, redenenVoor, restKandidaten, uiterlijkTekst, vakantieVan } from "../planning.js";
 import { datumNl, esc, nl, plusDagen, vandaag, weekdag } from "../util.js";
 import { ikoon } from "../iconen.js";
+import { bordje, bordjeSvg } from "../bordje.js";
 
 const receptNaam = (r) => `${r.titel}${r.variant_van && r.ondertitel ? ` (${r.ondertitel})` : ""}`;
 
@@ -50,8 +51,12 @@ export function kiesGerecht(data, dag, moment, kies) {
   // Wat klaarstaat en bij dit moment past (geen hoemoes of overnight oats bij het avondeten).
   const bewaard = () => Object.keys(bewaardPer).filter((id) => alles || past(data.recepten[id]));
 
-  const item = (waarde, titel, uitleg = "") => `<li><button type="button" class="kz-item" data-kies="${esc(waarde)}">
-    <span class="kz-titel">${esc(titel)}</span>${uitleg ? `<small>${esc(uitleg)}</small>` : ""}</button></li>`;
+  // Een recept (r:) krijgt zijn bordje rechts.
+  const item = (waarde, titel, uitleg = "") => {
+    const r = waarde.startsWith("r:") && data.recepten[waarde.slice(2)];
+    return `<li><button type="button" class="kz-item${r ? " met-bordje" : ""}" data-kies="${esc(waarde)}">
+    ${r ? bordjeSvg(bordje(r, data), 30) : ""}<span class="kz-titel">${esc(titel)}</span>${uitleg ? `<small>${esc(uitleg)}</small>` : ""}</button></li>`;
+  };
   const blok = (kop, items) => (items.length ? `<h3 class="kz-kop">${esc(kop)}</h3><ul class="kz-lijst">${items.join("")}</ul>` : "");
   const dlg = venster(`<div class="kiezer">
     <h2 class="dl-kop">${esc(MOMENT_NAAM[moment])} <small>${esc(datumNl(dag))}</small></h2>

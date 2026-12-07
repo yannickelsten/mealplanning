@@ -49,8 +49,8 @@ function opBadge(p, data) {
   if (!datum) return "";
   const n = dagenTot(datum);
   if (n > 14) return "";
-  const tekst = n < 0 ? "over datum" : n === 0 ? "vandaag" : n === 1 ? "morgen" : `${n} d`;
-  return `<span class="badge${n <= 3 ? " waarsch" : ""}" title="Op voor ${esc(datumNl(datum))}${p.tht ? " (tht)" : " (bewaaradvies)"}">${ikoon("clock")}${tekst}</span>`;
+  const tekst = n < 0 ? "over datum" : n === 0 ? "vandaag" : n === 1 ? "morgen" : `nog ${n} dagen`;
+  return `<span class="vers${n <= 3 ? " waarsch" : ""}" title="Op voor ${esc(datumNl(datum))}${p.tht ? " (tht)" : " (bewaaradvies)"}">${tekst}</span>`;
 }
 
 // Hoeveel er is: "3 blokken", of "in huis" met een schatting hoeveel er nog is als je er al mee

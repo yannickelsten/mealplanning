@@ -2,6 +2,7 @@ import { afgeleideTags, regels, voeding } from "../voeding.js";
 import { datumNl, esc, nl } from "../util.js";
 import { recentGewijzigd } from "./recept.js";
 import { ikoon } from "../iconen.js";
+import { bordje, bordjeSvg } from "../bordje.js";
 
 // Filters blijven bewaard zolang de pagina open is.
 const f = {
@@ -23,7 +24,7 @@ function info(recept, data) {
   const tags = afgeleideTags(recept, data);
   const namen = [...regels(recept)].map((r) => r.naam || "").join(" ");
   return {
-    recept, t, tags,
+    recept, t, tags, delen: bordje(recept, data),
     zoektekst: `${recept.titel} ${recept.ondertitel || ""} ${namen}`.toLowerCase(),
   };
 }
@@ -59,11 +60,12 @@ function kaartje(i) {
   const p = r.porties || (r.opbrengst_g ? r.opbrengst_g / 100 : 1);
   const label = r.porties ? "per portie" : r.opbrengst_g ? "per 100 g" : "totaal";
   const recent = recentGewijzigd(r) || (i.nieuweVariant ? "nieuwe variant" : null);
-  return `<a class="receptkaart" href="#/recept/${esc(r.id)}">
+  return `<a class="receptkaart met-bordje" href="#/recept/${esc(r.id)}">
+    ${bordjeSvg(i.delen, 46)}
     ${recent ? `<span class="badge nieuw">${recent}</span>` : ""}
     <span class="rk-titel">${esc(r.titel)}</span>
     ${r.ondertitel ? `<span class="rk-onder">${esc(r.ondertitel)}</span>` : ""}
-    <span class="rk-cijfers">${nl(i.t.kcal / p)} kcal · ${nl(i.t.eiwit / p)}g eiwit <small>${label}</small></span>
+    <span class="rk-cijfers"><b>${nl(i.t.kcal / p)}</b> kcal <b>${nl(i.t.eiwit / p)}g</b> eiwit <small>${label}</small></span>
     <span class="rk-tags">${[...i.tags.eiwit, ...(i.tags.vegetarisch ? ["vega"] : [])]
       .map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</span>
   </a>`;
